@@ -1,0 +1,798 @@
+"""
+Озвучка субтитров из игр.
+F11 (можно сменить): первое нажатие - начать озвучку выделенной области,
+второе - пауза и меню со всеми настройками.
+"""
+import ctypes
+import os
+import queue
+import sys
+import threading
+import time
+import traceback
+import winsound
+from pathlib import Path
+
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+from config import APP_TITLE, DATA_DIR, LOG_PATH, LOG_Q, VOICES_DIR, Config, log
+from tts_engines import Speaker
+import voices
+from voices import download_piper_voice, piper_available
+from capture import Reader, ocr_available, select_region
+from overlay import TranslationOverlay
+import translate as tr
+from extras_ui import ExtrasMixin
+from indicator import CORNERS, Indicator
+import i18n
+import updater
+
+HOTKEYS = {"F6": 0x75, "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F11": 0x7A, "F12": 0x7B}
+ENGINE_TEXT = [
+    ("piper", "Офлайн — Piper (без интернета, без задержек)"),
+    ("edge", "Онлайн — Microsoft Edge (нужен интернет)"),
+    ("sapi", "Системный голос Windows (офлайн)"),
+]
+TEST_PHRASE ="Проверка голоса. Так будут звучать субтитры в игре."
+
+
+class App(ExtrasMixin):
+    def __init__(self, cfg, minimized=False, autostart=False):
+        self.cfg = cfg
+        self.root = tk.Tk()
+        self.root.title(i18n.T(APP_TITLE))
+        try:
+            icon = Path(__file__).with_name("icon.ico")
+            if icon.exists():
+                self.root.iconbitmap(str(icon))
+        except Exception:
+            pass
+
+        self.speaker = Speaker(cfg)
+        self.speaker.apply_volume()
+        self.reader = Reader(cfg, self.speaker)
+        self.reader.start()
+        self.indicator = Indicator(self.root)
+        self.overlay = TranslationOverlay(self.root)
+        self.reader.on_overlay = self._overlay_from_thread
+        self.catalog_checked = False
+
+        self.reading = False
+        self.busy = False
+        self.prev_key = False
+        self.last_press = 0.0
+        self.dl = None
+        self.voice_keys = []
+        self.save_job = None
+        self.ocr_warned = False
+        self.ui_q = queue.Queue()       # действия из фоновых потоков, выполняются в главном потоке
+
+        self.build_ui()
+        self.refresh_voice_list()
+        self.update_ui_state()
+
+        self.root.protocol("WM_DELETE_WINDOW", self.quit)
+        self.root.after(40, self.poll_hotkey)
+        self.root.after(200, self.poll_logs)
+        self.root.after(1200, self.first_run_checks)
+        if minimized:
+            self.root.after(100, self.root.iconify)
+        if autostart and self.cfg["region"]:
+            self.root.after(1500, self.start_reading)       # после перезапуска сразу продолжаем озвучку
+        self.root.after(5000, self.watchdog)
+
+    # ------------------------------------------------------------------ интерфейс
+    def build_ui(self):
+        root = self.root
+        root.minsize(560, 420)
+        sh = root.winfo_screenheight()
+        root.geometry(f"720x{max(480, min(800, sh - 100))}")
+
+        # вся страница прокручивается ползунком справа
+        outer = ttk.Frame(root)
+        outer.pack(fill="both", expand=True)
+        bg = ttk.Style().lookup("TFrame", "background") or root.cget("bg")
+        canvas = tk.Canvas(outer, highlightthickness=0, bd=0, bg=bg)
+        vsb = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vsb.set)
+        vsb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        body = ttk.Frame(canvas)
+        win = canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
+
+        def on_wheel(e):
+            try:
+                if e.widget.winfo_class() in ("Text", "Listbox", "TCombobox"):
+                    return
+                if body.winfo_reqheight() > canvas.winfo_height():
+                    canvas.yview_scroll(int(-e.delta / 120), "units")
+            except Exception:
+                pass
+
+        root.bind_all("<MouseWheel>", on_wheel)
+
+        top = ttk.Frame(body)
+        top.pack(fill="x", padx=12, pady=(10, 4))
+        self.status_var = tk.StringVar()
+        ttk.Label(top, textvariable=self.status_var, font=("Segoe UI", 13, "bold")).pack(anchor="w")
+        self.hint_var = tk.StringVar()
+        ttk.Label(top, textvariable=self.hint_var, wraplength=660, justify="left").pack(anchor="w", pady=(0, 6))
+        row = ttk.Frame(top)
+        row.pack(fill="x")
+        self.start_btn = ttk.Button(row, command=self.toggle)
+        self.start_btn.pack(side="left")
+        ttk.Button(row, text="Выбрать область субтитров", command=self.pick_region).pack(side="left", padx=8)
+        ttk.Button(row, text="📄 Читать документ…", command=self.open_doc_reader).pack(side="left")
+        ttk.Button(row, text="✖ Закрыть программу полностью", command=self.close_all).pack(side="right")
+        self.region_var = tk.StringVar()
+        ttk.Label(top, textvariable=self.region_var).pack(anchor="w", pady=(6, 0))
+
+        # журнал сразу под кнопками, чтобы его было видно
+        lf = ttk.LabelFrame(body, text="Журнал")
+        lf.pack(fill="x", padx=12, pady=(4, 4))
+        self.log_text = tk.Text(lf, height=6, wrap="word", state="disabled", font=("Consolas", 9))
+        sb = ttk.Scrollbar(lf, command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=sb.set)
+        self.log_text.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+
+        nb = ttk.Notebook(body)
+        nb.pack(fill="both", expand=True, padx=12, pady=(4, 10))
+        self.build_voice_tab(nb)
+        self.build_ocr_tab(nb)
+        self.build_lang_tab(nb)
+        self.build_app_tab(nb)
+        self.build_update_tab(nb)
+
+    def slider(self, parent, title, key, lo, hi, unit="", step=1, cast=int):
+        row = ttk.Frame(parent)
+        row.pack(fill="x", padx=10, pady=4)
+        ttk.Label(row, text=title, width=22).pack(side="left")
+        var = tk.DoubleVar(value=self.cfg[key])
+        lbl = ttk.Label(row, width=9, anchor="e")
+
+        def show(v):
+            lbl.config(text=f"{v}{unit}")
+
+        def on_change(_=None):
+            v = round(var.get() / step) * step
+            v = cast(round(v, 2)) if cast is float else cast(v)
+            self.cfg[key] = v
+            show(v)
+            self.schedule_save()
+            if key == "volume_percent":
+                self.speaker.apply_volume()
+
+        ttk.Scale(row, from_=lo, to=hi, variable=var, command=on_change).pack(side="left", fill="x", expand=True)
+        lbl.pack(side="left")
+        show(self.cfg[key])
+
+    def check(self, parent, text, key, extra=None):
+        var = tk.BooleanVar(value=bool(self.cfg[key]))
+
+        def on_change():
+            self.cfg[key] = bool(var.get())
+            self.schedule_save()
+            if extra:
+                extra(bool(var.get()))
+
+        ttk.Checkbutton(parent, text=text, variable=var, command=on_change).pack(anchor="w", padx=10, pady=3)
+
+    def build_voice_tab(self, nb):
+        f = ttk.Frame(nb)
+        nb.add(f, text="Голос")
+
+        mode = ttk.LabelFrame(f, text="Режим озвучки")
+        mode.pack(fill="x", padx=8, pady=8)
+        self.engine_var = tk.StringVar(value=self.cfg["engine"])
+        for value, text in ENGINE_TEXT:
+            ttk.Radiobutton(mode, text=text, value=value, variable=self.engine_var,
+                            command=self.on_engine).pack(anchor="w", padx=10, pady=3)
+
+        vf = ttk.LabelFrame(f, text="Голос")
+        vf.pack(fill="x", padx=8, pady=4)
+        self.voice_lang_var = tk.StringVar()
+        ttk.Label(vf, textvariable=self.voice_lang_var, wraplength=520, justify="left").pack(anchor="w", padx=10, pady=(8, 0))
+        self.voice_combo = ttk.Combobox(vf, state="readonly", width=60)
+        self.voice_combo.pack(anchor="w", padx=10, pady=(4, 4))
+        self.voice_combo.bind("<<ComboboxSelected>>", self.on_voice)
+        self.voice_status = tk.StringVar()
+        ttk.Label(vf, textvariable=self.voice_status, wraplength=520, justify="left").pack(anchor="w", padx=10)
+        dlrow = ttk.Frame(vf)
+        dlrow.pack(fill="x", padx=10, pady=(4, 8))
+        self.dl_btn = ttk.Button(dlrow, text="Скачать голос", command=self.download_selected)
+        self.dl_btn.pack(side="left")
+        self.dl_bar = ttk.Progressbar(dlrow, maximum=100, length=220)
+        self.dl_bar.pack(side="left", padx=10)
+
+        sf = ttk.LabelFrame(f, text="Скорость и громкость")
+        sf.pack(fill="x", padx=8, pady=4)
+        self.slider(sf, "Скорость речи", "speed_percent", -50, 100, "%", step=5)
+        self.slider(sf, "Громкость", "volume_percent", 0, 100, "%", step=5)
+
+        ttk.Button(f, text="▶ Проверить голос", command=self.test_voice).pack(anchor="w", padx=8, pady=8)
+
+    def build_ocr_tab(self, nb):
+        f = ttk.Frame(nb)
+        nb.add(f, text="Распознавание")
+        sf = ttk.LabelFrame(f, text="Чтение текста с экрана")
+        sf.pack(fill="x", padx=8, pady=8)
+        self.slider(sf, "Порог яркости (0 = выкл.)", "threshold", 0, 255, "", step=5)
+        self.slider(sf, "Увеличение картинки", "scale", 1, 4, "×")
+        self.slider(sf, "Проверка экрана, сек", "interval", 0.1, 1.0, " с", step=0.05, cast=float)
+        self.slider(sf, "Мин. длина строки", "min_chars", 1, 15, "")
+        self.check(sf, "Не читать имя говорящего в начале строки («Артур: …»)", "skip_speaker_name")
+        self.check(sf, "Не повторять уже озвученные фразы", "dedupe")
+        self.slider(sf, "Сколько фраз помнить", "dedupe_memory", 20, 1000, "", step=10)
+        ttk.Button(sf, text="Забыть озвученные фразы", command=self.forget_phrases).pack(anchor="w", padx=10, pady=(2, 8))
+        ttk.Label(f, text="Если текст распознаётся с ошибками, подвигайте «Порог яркости»\n"
+                          "(для белых субтитров обычно 150–210) и нажмите проверку.",
+                  justify="left").pack(anchor="w", padx=12, pady=4)
+        ttk.Button(f, text="Проверить распознавание", command=self.test_ocr).pack(anchor="w", padx=8, pady=8)
+
+    def build_app_tab(self, nb):
+        f = ttk.Frame(nb)
+        nb.add(f, text="Программа")
+        hf = ttk.LabelFrame(f, text="Горячая клавиша")
+        hf.pack(fill="x", padx=8, pady=8)
+        row = ttk.Frame(hf)
+        row.pack(fill="x", padx=10, pady=8)
+        ttk.Label(row, text="Клавиша:").pack(side="left")
+        self.hotkey_combo = ttk.Combobox(row, state="readonly", width=6, values=list(HOTKEYS))
+        self.hotkey_combo.set(self.cfg["hotkey"] if self.cfg["hotkey"] in HOTKEYS else "F11")
+        self.hotkey_combo.pack(side="left", padx=8)
+        self.hotkey_combo.bind("<<ComboboxSelected>>", self.on_hotkey)
+        self.slider(hf, "Время двойного нажатия", "double_press_sec", 0.2, 1.0, " с", step=0.05, cast=float)
+        ttk.Label(hf, text="Два нажатия быстрее этого времени = свернуть и выключить озвучку.",
+                  justify="left").pack(anchor="w", padx=10, pady=(0, 6))
+
+        qf =ttk.LabelFrame(f, text="Очередь озвучки")
+        qf.pack(fill="x", padx=8, pady=4)
+        self.slider(qf, "Макс. строк в очереди", "max_queue", 0, 10, "")
+        ttk.Label(qf, text="0 — читать всё по порядку. Если озвучка отстаёт от игры,\n"
+                           "поставьте 2–3: старые строки будут пропускаться.",
+                  justify="left").pack(anchor="w", padx=10, pady=(0, 6))
+
+        of = ttk.LabelFrame(f, text="Прочее")
+        of.pack(fill="x", padx=8, pady=4)
+        self.check(of, "Звуковой сигнал при старте и паузе", "beep")
+        self.check(of, "Показывать значок «Озвучка включена» на экране", "indicator",
+                   extra=lambda _v: self.refresh_indicator())
+        crow = ttk.Frame(of)
+        crow.pack(fill="x", padx=10, pady=(0, 6))
+        ttk.Label(crow, text="Положение значка:").pack(side="left")
+        self.corner_combo = ttk.Combobox(crow, state="readonly", width=16, values=list(CORNERS.values()))
+        self.corner_combo.set(CORNERS.get(self.cfg["indicator_corner"], CORNERS["top-left"]))
+        self.corner_combo.pack(side="left", padx=8)
+        self.corner_combo.bind("<<ComboboxSelected>>", self.on_corner)
+        self.check(of, "Запускать вместе с Windows (свёрнутой)", "autostart", extra=self.on_autostart)
+
+        lgf = ttk.LabelFrame(f, text="Язык меню")
+        lgf.pack(fill="x", padx=8, pady=4)
+        lrow = ttk.Frame(lgf)
+        lrow.pack(fill="x", padx=10, pady=8)
+        names = [n for _, n in i18n.UI_LANGS]
+        codes = [c for c, _ in i18n.UI_LANGS]
+        self.ui_lang_combo = ttk.Combobox(lrow, state="readonly", width=20, values=names)
+        self.ui_lang_combo.current(codes.index(self.cfg["ui_lang"]) if self.cfg["ui_lang"] in codes else 0)
+        self.ui_lang_combo.pack(side="left")
+
+        def on_ui_lang(_=None):
+            self.cfg["ui_lang"] = codes[self.ui_lang_combo.current()]
+            self.cfg.save()
+            messagebox.showinfo(APP_TITLE, "Язык меню изменится после перезапуска программы.\n"
+                                           "Закройте программу полностью и запустите её снова.")
+
+        self.ui_lang_combo.bind("<<ComboboxSelected>>", on_ui_lang)
+
+        bf = ttk.Frame(f)
+        bf.pack(fill="x", padx=8, pady=10)
+        ttk.Button(bf, text="Папка с голосами", command=lambda: self.open_folder(VOICES_DIR)).pack(side="left")
+        ttk.Button(bf, text="Папка настроек и журнала", command=lambda: self.open_folder(DATA_DIR)).pack(side="left", padx=8)
+        ttk.Button(bf, text="Закрыть программу полностью", command=self.close_all).pack(side="right")
+
+    # ------------------------------------------------------------------ состояние
+    def _overlay_from_thread(self, rect, text):
+        """Вызывается из потока чтения экрана; сама плашка рисуется в главном потоке."""
+        reg = self.cfg["region"]
+        if rect is None or not reg:
+            self.ui_q.put(self.overlay.hide)
+            return
+        region = (reg["left"], reg["top"], reg["width"], reg["height"])
+        pad = int(self.cfg["overlay_pad"])
+
+        def show():
+            if self.reading and self.cfg["overlay"]:
+                self.overlay.show(rect, region, text, pad)
+
+        self.ui_q.put(show)
+
+    def forget_phrases(self):
+        self.reader.memory.clear()
+        log("Список озвученных фраз очищен.")
+
+    def refresh_indicator(self):
+        if not self.reading:
+            self.overlay.hide()
+        try:
+            if self.reading and self.cfg["indicator"]:
+                self.indicator.show(self.cfg["indicator_corner"])
+            else:
+                self.indicator.hide()
+        except Exception as e:
+            log(f"Значок на экране: {e}")
+
+    def on_corner(self, _=None):
+        idx = self.corner_combo.current()
+        keys = list(CORNERS)
+        self.cfg["indicator_corner"] = keys[idx] if 0 <= idx < len(keys) else "top-left"
+        self.schedule_save()
+        self.refresh_indicator()
+
+    def update_ui_state(self):
+        self.refresh_indicator()
+        key = self.cfg["hotkey"]
+        if self.reading:
+            self.status_var.set("● Озвучка работает")
+            self.start_btn.config(text="■ Пауза и меню")
+        else:
+            self.status_var.set("Озвучка остановлена")
+            self.start_btn.config(text="▶ Начать озвучку")
+        self.hint_var.set(f"{key} — начать озвучку, ещё раз {key} — пауза и это меню, "
+                          f"двойное {key} — перезапуск программы")
+        r = self.cfg["region"]
+        if r:
+            self.region_var.set(f"Область субтитров: {r['width']}×{r['height']} пикс. (x={r['left']}, y={r['top']})")
+        else:
+            self.region_var.set("Область субтитров не выбрана — нажмите «Выбрать область субтитров»")
+
+    def schedule_save(self):
+        if self.save_job:
+            self.root.after_cancel(self.save_job)
+        self.save_job = self.root.after(500, self.cfg.save)
+
+    def beep(self, high):
+        if not self.cfg["beep"]:
+            return
+        threading.Thread(target=lambda: winsound.Beep(1100 if high else 600, 90), daemon=True).start()
+
+    # ------------------------------------------------------------------ старт / пауза
+    def toggle(self):
+        if self.reading:
+            self.pause_reading()
+        else:
+            self.start_reading()
+
+    def start_reading(self):
+        if not self.cfg["region"]:
+            self.show_window()
+            messagebox.showinfo(APP_TITLE, "Сначала выберите область, где в игре появляются субтитры.")
+            self.pick_region()
+            if not self.cfg["region"]:
+                return
+        sources, tgt = self.needed_sources()
+        problem = None
+        if self.cfg["translate_off"]:
+            sources = [tgt]
+        if not any(ocr_available(c) for c in sources):
+            problem = "В Windows не установлено распознавание текста для выбранных языков."
+        elif (not self.cfg["translate_off"] and any(c != tgt for c in sources)
+              and not tr.component_installed()):
+            problem = "Не установлен компонент перевода."
+        if problem:
+            self.show_window()
+            messagebox.showwarning(APP_TITLE, problem + "\n\nОткройте вкладку «Язык и перевод» и выполните пункты 1–3.")
+            return
+        if self.cfg["engine"] == "piper" and not piper_available(voices.get_voice(self.cfg, "piper") or "-"):
+            log("Голос Piper для этого языка не скачан: звучит другой голос. Скачайте голос на вкладке «Голос».")
+        self.reader.active.set()
+        self.reading = True
+        self.update_ui_state()
+        self.beep(True)
+        self.root.iconify()
+        log("Озвучка включена.")
+
+    def pause_reading(self):
+        self.reader.active.clear()
+        self.speaker.stop()
+        self.reading = False
+        self.update_ui_state()
+        self.beep(False)
+        self.show_window()
+        log("Пауза.")
+
+    def hide_and_stop(self):
+        """Двойное нажатие горячей клавиши: полностью закрыть программу и автоматически запустить заново."""
+        log("Перезапуск программы (двойное нажатие)…")
+        self.restart_program(resume=True)
+
+    def restart_program(self, resume=False):
+        self.reader.active.clear()
+        self.speaker.stop()
+        try:
+            self.cfg.save()
+        except Exception:
+            pass
+        try:
+            args = ["--minimized"] + (["--start"] if resume else [])
+            updater.restart_app(args)
+        except Exception as e:
+            log(f"Не удалось перезапустить: {e}")
+            return
+        threading.Timer(4.0, lambda: os._exit(0)).start()     # на случай, если что-то держит процесс
+        self.quit()
+
+    def watchdog(self):
+        """Проверка работоспособности: если поток распознавания завис или упал, запускаем его заново."""
+        try:
+            r = self.reader
+            if not r.quit and (not r.is_alive() or time.time() - r.beat > 60):
+                log("Распознавание перестало отвечать, перезапускаю его…")
+                was_active = r.active.is_set()
+                r.quit = True
+                new = Reader(self.cfg, self.speaker)
+                new.memory = r.memory
+                new.on_overlay = r.on_overlay
+                self.reader = new
+                new.start()
+                if was_active:
+                    new.active.set()
+        except Exception as e:
+            log(f"Проверка работы: {e}")
+        self.root.after(5000, self.watchdog)
+
+    def close_all(self):
+        if messagebox.askyesno(APP_TITLE, "Закрыть программу полностью?\nОзвучка прекратится, значок исчезнет с панели задач."):
+            self.quit()
+
+    def show_window(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(400, lambda: self.root.attributes("-topmost", False))
+        try:
+            self.root.focus_force()
+        except Exception:
+            pass
+
+    def poll_hotkey(self):
+        vk = HOTKEYS.get(self.cfg["hotkey"], 0x7A)
+        down = bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+        if down and not self.prev_key and not self.busy:
+            now = time.monotonic()
+            if now - self.last_press < float(self.cfg["double_press_sec"]):
+                self.last_press = 0.0
+                self.hide_and_stop()          # двойное нажатие: свернуть и не озвучивать
+            else:
+                self.last_press = now
+                self.toggle()
+        self.prev_key = down
+        self.root.after(40, self.poll_hotkey)
+
+    def on_hotkey(self, _=None):
+        self.cfg["hotkey"] = self.hotkey_combo.get()
+        self.schedule_save()
+        self.update_ui_state()
+
+    def pick_region(self):
+        self.busy = True
+        try:
+            self.root.withdraw()
+            self.root.update()
+            self.root.after(250)
+            region = select_region(self.root)
+            if region:
+                self.cfg["region"] = region
+                self.cfg.save()
+                log(f"Область выбрана: {region['width']}×{region['height']}")
+        finally:
+            self.root.deiconify()
+            self.update_ui_state()
+            self.busy = False
+
+    # ------------------------------------------------------------------ голоса
+    def on_engine(self):
+        self.cfg["engine"] = self.engine_var.get()
+        self.schedule_save()
+        self.refresh_voice_list()
+        if self.cfg["engine"] == "piper":
+            self.speaker.warmup()
+
+    def open_doc_reader(self):
+        w = getattr(self, "doc_win", None)
+        try:
+            if w and w.win.winfo_exists():
+                w.win.lift()
+                return
+        except Exception:
+            pass
+        if self.reading:
+            self.pause_reading()    # остановить чтение субтитров, чтобы озвучка не смешивалась
+        from docreader import DocWindow
+        self.doc_win = DocWindow(self)
+        self.doc_win.open_file()
+
+    def target_lang(self):
+        t = self.cfg["target_lang"]
+        return t if t in tr.LANGS else "ru"
+
+    def refresh_voice_list(self):
+        eng = self.cfg["engine"]
+        lang = self.target_lang()
+        self.voice_lang_var.set(f"Язык озвучки: {tr.LANGS[lang]['name']} (меняется на вкладке «Язык и перевод»)")
+        if eng == "piper":
+            items = voices.piper_voices_for(lang)
+            self.voice_keys = [k for k, _ in items] or [""]
+            labels = [voices.piper_label(k, v) for k, v in items] or ["(для этого языка нет голосов Piper)"]
+        elif eng == "edge":
+            items = voices.edge_voices_for(lang)
+            self.voice_keys = [n for n, _ in items]
+            labels = [lab for _, lab in items]
+        else:
+            names = voices.sapi_matches(lang, voices.list_sapi_voices())
+            self.voice_keys = names or [""]
+            labels = names or ["(голоса Windows не найдены)"]
+        self.voice_combo["values"] = labels
+        current = voices.get_voice(self.cfg, eng, lang)
+        idx = self.voice_keys.index(current) if current in self.voice_keys else 0
+        self.voice_combo.current(idx)
+        if self.voice_keys[idx] and self.voice_keys[idx] != current:
+            self.on_voice()
+        self.update_voice_status()
+        self.refresh_catalogs_async()
+
+    def refresh_catalogs_async(self):
+        """Один раз за запуск обновляет списки голосов Piper и Edge с серверов."""
+        if self.catalog_checked:
+            return
+        self.catalog_checked = True
+
+        def work():
+            changed = voices.refresh_piper_catalog()
+            changed = voices.refresh_edge_catalog() or changed
+            if changed:
+                self.ui_q.put(self.refresh_voice_list)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_voice(self, _=None):
+        idx = self.voice_combo.current()
+        if idx < 0 or idx >= len(self.voice_keys) or not self.voice_keys[idx]:
+            return
+        eng = self.cfg["engine"]
+        voices.set_voice(self.cfg, eng, self.voice_keys[idx])
+        self.schedule_save()
+        self.update_voice_status()
+        if eng == "piper":
+            self.speaker.warmup()
+
+    def update_voice_status(self):
+        eng = self.cfg["engine"]
+        if eng == "piper":
+            key = voices.get_voice(self.cfg, "piper")
+            info = voices.piper_catalog().get(key) or {}
+            if not key:
+                self.voice_status.set("Для этого языка нет офлайн-голосов Piper. Выберите режим Edge (онлайн) или голос Windows.")
+                self.dl_btn.pack_forget()
+                self.dl_bar.pack_forget()
+                return
+            if piper_available(key):
+                self.voice_status.set("Голос скачан. Работает полностью без интернета.")
+                self.dl_btn.state(["disabled"])
+            else:
+                self.voice_status.set("Голос ещё не скачан. Нажмите «Скачать голос» (один раз, нужен интернет).")
+                self.dl_btn.state(["!disabled"])
+            mb = info.get("size", 0) // 1048576
+            self.dl_btn.config(text=f"Скачать голос (≈{mb} МБ)" if mb else "Скачать голос")
+            self.dl_btn.pack(side="left")
+            self.dl_bar.pack(side="left", padx=10)
+        else:
+            self.dl_btn.pack_forget()
+            self.dl_bar.pack_forget()
+            if eng == "edge":
+                self.voice_status.set("Нужен интернет. Если связи нет, включится офлайн-голос (если он скачан).")
+            else:
+                self.voice_status.set("Качество ниже, чем у Piper, зато ничего скачивать не нужно. "
+                                      "Голоса для других языков устанавливаются в настройках Windows.")
+
+    def download_selected(self):
+        if self.cfg["engine"] != "piper":
+            return
+        key = voices.get_voice(self.cfg, "piper")
+        if not key or (self.dl and not self.dl["done"]):
+            return
+        self.dl = {"key": key, "pct": 0, "done": False, "error": None}
+        self.dl_btn.state(["disabled"])
+        log(f"Скачиваю голос «{key}»…")
+        dl = self.dl
+
+        def work():
+            try:
+                download_piper_voice(key, lambda p: dl.__setitem__("pct", p))
+            except Exception as e:
+                dl["error"] = str(e)
+            dl["done"] = True
+
+        threading.Thread(target=work, daemon=True).start()
+        self.poll_download()
+
+    def poll_download(self):
+        d = self.dl
+        if not d:
+            return
+        self.dl_bar["value"] = d["pct"]
+        if not d["done"]:
+            self.root.after(200, self.poll_download)
+            return
+        if d["error"]:
+            log(f"Не удалось скачать голос: {d['error']}")
+            messagebox.showerror(APP_TITLE, f"Не удалось скачать голос.\nПроверьте интернет и попробуйте снова.\n\n{d['error']}")
+        else:
+            log("Голос скачан.")
+            self.speaker.warmup()
+        self.refresh_voice_list()
+
+    def test_voice(self):
+        self.speaker.stop()
+        self.speaker.say(tr.LANGS[self.target_lang()]["sample"])
+
+    # ------------------------------------------------------------------ распознавание
+    def test_ocr(self):
+        if not self.cfg["region"]:
+            messagebox.showinfo(APP_TITLE, "Сначала выберите область субтитров.")
+            return
+        try:
+            while True:
+                self.reader.test_q.get_nowait()
+        except queue.Empty:
+            pass
+        self.test_wait = 0
+        self.reader.test_flag.set()
+        self.root.after(300, self.poll_test_ocr)
+
+    def poll_test_ocr(self):
+        try:
+            text = self.reader.test_q.get_nowait()
+        except queue.Empty:
+            self.test_wait += 1
+            if self.test_wait < 20:
+                self.root.after(300, self.poll_test_ocr)
+            else:
+                messagebox.showwarning(APP_TITLE, "Нет ответа от распознавания. Подробности в журнале.")
+            return
+        messagebox.showinfo(APP_TITLE, f"Распознанный текст:\n\n{text}")
+
+    # ------------------------------------------------------------------ прочее
+    def on_autostart(self, enabled):
+        try:
+            from install_helper import set_autostart
+            set_autostart(enabled)
+            log("Автозапуск включён." if enabled else "Автозапуск выключен.")
+        except Exception as e:
+            log(f"Не удалось изменить автозапуск: {e}")
+
+    def open_folder(self, path):
+        try:
+            Path(path).mkdir(parents=True, exist_ok=True)
+            os.startfile(str(path))
+        except Exception as e:
+            log(f"Не удалось открыть папку: {e}")
+
+    def poll_logs(self):
+        lines = []
+        try:
+            while True:
+                lines.append(LOG_Q.get_nowait())
+        except Exception:
+            pass
+        if lines:
+            lines = [i18n.T_log(x) for x in lines]
+            self.log_text.configure(state="normal")
+            self.log_text.insert("end", "\n".join(lines) + "\n")
+            total = int(self.log_text.index("end-1c").split(".")[0])
+            if total > 300:
+                self.log_text.delete("1.0", f"{total - 300}.0")
+            self.log_text.see("end")
+            self.log_text.configure(state="disabled")
+        try:                                   # действия из фоновых потоков (обновления, перевод)
+            while True:
+                self.ui_q.get_nowait()()
+        except queue.Empty:
+            pass
+        cap = self.reader.ocr_missing_cap
+        if cap and cap != self.ocr_warned:
+            self.ocr_warned = cap
+            self.show_window()
+            messagebox.showwarning(
+                APP_TITLE,
+                "В Windows не установлено распознавание текста для выбранных языков.\n\n"
+                "Откройте вкладку «Язык и перевод» и нажмите пункт 1, либо в PowerShell "
+                "от имени администратора выполните:\n"
+                f'Add-WindowsCapability -Online -Name "Language.OCR~~~{cap}~~~0.0.1.0"\n\n'
+                "Затем перезапустите программу.",
+            )
+        self.root.after(200, self.poll_logs)
+
+    def first_run_checks(self):
+        if self.cfg["check_updates"] and self.cfg["github_repo"]:
+            self.check_updates(False)
+        if self.cfg["engine"] == "piper":
+            key = voices.get_voice(self.cfg, "piper")
+            if key and piper_available(key):
+                self.speaker.warmup()
+            elif key:
+                self.show_window()
+                if messagebox.askyesno(
+                    APP_TITLE,
+                    "Для офлайн-озвучки нужно один раз скачать голос "
+                    f"«{(voices.piper_catalog().get(key) or {}).get('name', key)}».\nСкачать сейчас?",
+                ):
+                    self.download_selected()
+
+    def quit(self):
+        try:
+            self.reader.quit = True
+            self.reader.active.clear()
+            self.cfg.save()
+            self.indicator.destroy()
+            self.overlay.destroy()
+            self.speaker.close()
+        finally:
+            self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+
+
+def handle_crash(exc_type, exc, tb):
+    text = "".join(traceback.format_exception(exc_type, exc, tb))
+    log("КРИТИЧЕСКАЯ ОШИБКА:\n" + text)
+    try:
+        messagebox.showerror(APP_TITLE, f"Произошла ошибка. Подробности в файле:\n{LOG_PATH}\n\n{exc}")
+    except Exception:
+        pass
+
+
+def main():
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # координаты в реальных пикселях
+    except Exception:
+        pass
+
+    # только одна копия программы
+    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "SubtitleVoice_single_instance")
+    if ctypes.windll.kernel32.GetLastError() == 183:
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showinfo(APP_TITLE, "Программа уже запущена. Нажмите F11 или найдите её значок на панели задач.")
+        return
+
+    sys.excepthook = handle_crash
+    threading.excepthook = lambda args: handle_crash(args.exc_type, args.exc_value, args.exc_traceback)
+
+    cfg = Config.load()
+    if cfg["ui_lang"] not in [c for c, _ in i18n.UI_LANGS]:
+        cfg["ui_lang"] = i18n.ask_language()
+        cfg.save()
+    i18n.install(cfg["ui_lang"])
+    # автозапуск вместе с Windows: включаем один раз сами, дальше поддерживаем актуальный путь запуска
+    if not cfg["autostart_done"]:
+        cfg["autostart"], cfg["autostart_done"] = True, True
+        cfg.save()
+    if cfg["autostart"]:
+        try:
+            from install_helper import set_autostart
+            set_autostart(True)
+        except Exception as e:
+            log(f"Не удалось включить автозапуск: {e}")
+    app = App(cfg, minimized="--minimized" in sys.argv, autostart="--start" in sys.argv)
+    app.root.report_callback_exception = handle_crash
+    app.run()
+    del mutex
+
+
+if __name__ == "__main__":
+    main()

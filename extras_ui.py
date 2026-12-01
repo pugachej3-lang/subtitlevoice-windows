@@ -1,0 +1,529 @@
+"""Вкладки «Язык и перевод» и «Обновления» (подмешивается в главное окно)."""
+import math
+import threading
+import time
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+import i18n
+import translate as tr
+import updater
+from capture import ocr_available
+from voices import download_piper_voice, get_voice, piper_available
+from config import APP_TITLE, VERSION, log
+
+
+class ExtrasMixin:
+    # ------------------------------------------------------------------ вкладка «Язык и перевод»
+    def build_lang_tab(self, nb):
+        f = ttk.Frame(nb)
+        nb.add(f, text="Язык и перевод")
+
+        lf = ttk.LabelFrame(f, text="Языки")
+        lf.pack(fill="x", padx=8, pady=6)
+        r1 = ttk.Frame(lf)
+        r1.pack(fill="x", padx=10, pady=(8, 2))
+        ttk.Label(r1, text="Язык субтитров в игре:", width=28).pack(side="left")
+        self.src_codes = ["auto"] + tr.OCR_LANGS
+        self.src_combo = ttk.Combobox(r1, state="readonly", width=30,
+                                      values=["Автоопределение"] + [tr.LANGS[c]["name"] for c in tr.OCR_LANGS])
+        cur = self.cfg["source_lang"] if self.cfg["source_lang"] in self.src_codes else "auto"
+        self.src_combo.current(self.src_codes.index(cur))
+        self.src_combo.pack(side="left")
+        self.src_combo.bind("<<ComboboxSelected>>", self.on_src)
+
+        r2 = ttk.Frame(lf)
+        r2.pack(fill="x", padx=10, pady=(2, 4))
+        ttk.Label(r2, text="Переводить и озвучивать на:", width=28).pack(side="left")
+        self.tgt_codes = tr.ALL_LANGS
+        self.tgt_combo = ttk.Combobox(r2, state="readonly", width=30,
+                                      values=[tr.LANGS[c]["name"] for c in self.tgt_codes])
+        tgt = self.cfg["target_lang"] if self.cfg["target_lang"] in tr.LANGS else "ru"
+        self.tgt_combo.current(self.tgt_codes.index(tgt))
+        self.tgt_combo.pack(side="left")
+        self.tgt_combo.bind("<<ComboboxSelected>>", self.on_tgt)
+
+        ttk.Label(lf, justify="left", wraplength=560,
+                  text="Если субтитры уже на выбранном языке, они остаются как есть и просто озвучиваются. "
+                       "Если на другом языке, программа переводит их офлайн, закрывает оригинал чёрной плашкой "
+                       "с переводом и озвучивает перевод."
+                  ).pack(anchor="w", padx=10, pady=(0, 8))
+        self.check(lf, "Отключить перевод (только озвучивать субтитры как есть, ничего не менять на экране)", "translate_off",
+                   extra=lambda _v: self.on_overlay_toggle())
+        self.check(lf, "Закрывать оригинал чёрной плашкой с переводом (режим «Окно без рамки»)", "overlay",
+                   extra=lambda _v: self.on_overlay_toggle())
+
+        af = ttk.LabelFrame(f, text="Автоопределение: какие языки могут встречаться в игре")
+        af.pack(fill="x", padx=8, pady=4)
+        box = ttk.Frame(af)
+        box.pack(fill="x", padx=10, pady=6)
+        self.cand_list = tk.Listbox(box, selectmode="multiple", height=5, exportselection=False, width=44)
+        sb = ttk.Scrollbar(box, command=self.cand_list.yview)
+        self.cand_list.configure(yscrollcommand=sb.set)
+        self.cand_list.pack(side="left")
+        sb.pack(side="left", fill="y")
+        for i, c in enumerate(tr.OCR_LANGS):
+            self.cand_list.insert("end", i18n.T(tr.LANGS[c]["name"]))
+            if c in self.cfg["auto_candidates"]:
+                self.cand_list.selection_set(i)
+        self.cand_list.bind("<<ListboxSelect>>", self.on_cands)
+        ttk.Label(box, justify="left", wraplength=190,
+                  text="Отметьте языки (Ctrl+щелчок). Чем меньше отмечено, тем быстрее и точнее."
+                  ).pack(side="left", padx=10)
+
+        sf = ttk.LabelFrame(f, text="Что нужно для выбранных языков")
+        sf.pack(fill="x", padx=8, pady=4)
+        self.lang_status = tk.StringVar()
+        ttk.Label(sf, textvariable=self.lang_status, justify="left", wraplength=560).pack(anchor="w", padx=10, pady=6)
+        ttk.Style().configure("Big.TButton", font=("Segoe UI", 12, "bold"), padding=(16, 10))
+        self.btn_all = ttk.Button(sf, text="⬇  Загрузить выбранный языковый пакет", style="Big.TButton",
+                                  command=self.download_language_pack)
+        self.btn_all.pack(fill="x", padx=10, pady=(4, 6))
+        self.pack_bar = ttk.Progressbar(sf, maximum=100, mode="determinate")
+        self.pack_bar.pack(fill="x", padx=10)
+        self.pack_text = tk.StringVar(value="")
+        ttk.Label(sf, textvariable=self.pack_text, justify="left", wraplength=560).pack(anchor="w", padx=10, pady=(2, 4))
+        ttk.Label(sf, justify="left", wraplength=560,
+                  text="Кнопка сама скачает всё нужное: распознавание текста Windows (Windows спросит подтверждение "
+                       "администратора), компонент и языковые пакеты перевода и один голос для выбранного языка."
+                  ).pack(anchor="w", padx=10, pady=(0, 4))
+        self.btn_test = ttk.Button(sf, text="▶ Проверить озвучку выбранного языка", command=self.test_translation)
+        self.btn_test.pack(anchor="w", padx=10, pady=(4, 8))
+
+        xf = ttk.LabelFrame(f, text="Дополнительно: по отдельности")
+        xf.pack(fill="x", padx=8, pady=4)
+        b = ttk.Frame(xf)
+        b.pack(fill="x", padx=10, pady=6)
+        self.btn_ocr = ttk.Button(b, text="1. Команды для распознавания языков (скопировать)", command=self.copy_ocr_cmd)
+        self.btn_ocr.pack(anchor="w", pady=2)
+        self.btn_comp = ttk.Button(b, text="2. Установить компонент перевода", command=self.install_component)
+        self.btn_comp.pack(anchor="w", pady=2)
+        self.btn_packs = ttk.Button(b, text="3. Скачать языковые пакеты для перевода", command=self.install_packs)
+        self.btn_packs.pack(anchor="w", pady=2)
+
+        self.lang_busy = False
+        self.refresh_lang_status()
+
+    # --- выбор языков
+    def on_src(self, _=None):
+        self.cfg["source_lang"] = self.src_codes[self.src_combo.current()]
+        self.schedule_save()
+        self.refresh_lang_status()
+
+    def on_tgt(self, _=None):
+        self.cfg["target_lang"] = self.tgt_codes[self.tgt_combo.current()]
+        self.speaker.stop()
+        self.schedule_save()
+        self.refresh_lang_status()
+        self.refresh_voice_list()          # список голосов зависит от языка озвучки
+
+    def on_cands(self, _=None):
+        sel = [tr.OCR_LANGS[i] for i in self.cand_list.curselection()]
+        self.cfg["auto_candidates"] = sel or ["ru"]
+        self.schedule_save()
+        self.refresh_lang_status()
+
+    def on_overlay_toggle(self):
+        if not self.cfg["overlay"] or self.cfg["translate_off"]:
+            self.overlay.hide()
+
+    # --- какие языки нужны
+    def needed_sources(self):
+        tgt = self.cfg["target_lang"]
+        src = self.cfg["source_lang"]
+        base = self.cfg["auto_candidates"] if src == "auto" else [src]
+        return [c for c in base if c in tr.LANGS], tgt
+
+    def refresh_lang_status(self):
+        sources, tgt = self.needed_sources()
+        self.lang_status.set("Проверяю…")
+
+        def work():
+            lines, missing_ocr, missing_pairs = [], [], []
+            comp = tr.component_installed()
+            for c in sources:
+                ocr = ocr_available(c)
+                if not ocr:
+                    missing_ocr.append(c)
+                if c == tgt:
+                    tmark = "перевод не нужен"
+                else:
+                    ready = tr.pair_ready(c, tgt)
+                    if not ready:
+                        missing_pairs.append(c)
+                    tmark = "перевод ✓" if ready else "перевод ✗"
+                lines.append(f"{tr.LANGS[c]['name']}: распознавание {'✓' if ocr else '✗'}, {tmark}")
+            head = "Компонент перевода: " + ("✓ установлен" if comp else "✗ не установлен (нужен для перевода)")
+            text = head + "\n" + "\n".join(lines)
+            self.ui_q.put(lambda: self._set_lang_status(text, missing_ocr, missing_pairs, sources, tgt))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _set_lang_status(self, text, missing_ocr, missing_pairs, sources, tgt):
+        if (sources, tgt) != self.needed_sources():
+            return                      # пока проверяли, выбор изменился
+        self.lang_status.set(text)
+        self.missing_ocr, self.missing_pairs = missing_ocr, missing_pairs
+
+    def copy_ocr_cmd(self):
+        miss = getattr(self, "missing_ocr", None)
+        if miss is None:
+            miss = [c for c in self.needed_sources()[0] if tr.LANGS[c]["cap"]]
+        if not miss:
+            messagebox.showinfo(APP_TITLE, "Распознавание текста уже установлено для всех выбранных языков.")
+            return
+        cmds = "\n".join(f'Add-WindowsCapability -Online -Name "Language.OCR~~~{tr.LANGS[c]["cap"]}~~~0.0.1.0"'
+                         for c in miss)
+        self.root.clipboard_clear()
+        self.root.clipboard_append(cmds)
+        names = ", ".join(tr.LANGS[c]["name"] for c in miss)
+        messagebox.showinfo(
+            APP_TITLE,
+            f"Команды для языков ({names}) скопированы в буфер обмена.\n\n"
+            "1) Нажмите Win+X и выберите «Терминал (администратор)».\n"
+            "2) Вставьте (Ctrl+V) и нажмите Enter. Дождитесь окончания.\n"
+            "3) Перезапустите программу.")
+
+    # --- фоновые операции
+    def _run_task(self, label, func, done):
+        if self.lang_busy:
+            messagebox.showinfo(APP_TITLE, "Подождите, предыдущая операция ещё идёт.")
+            return
+        self.lang_busy = True
+        log(label)
+
+        def work():
+            try:
+                ok, msg = func()
+            except Exception as e:
+                ok, msg = False, str(e)
+            self.ui_q.put(lambda: self._task_done(ok, msg, done))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _task_done(self, ok, msg, done):
+        self.lang_busy = False
+        log(msg if msg else ("Готово." if ok else "Ошибка."))
+        if not ok:
+            messagebox.showerror(APP_TITLE, msg or "Не удалось выполнить операцию.")
+        self.refresh_lang_status()
+        if done:
+            done(ok)
+
+    def install_component(self):
+        if tr.component_installed():
+            messagebox.showinfo(APP_TITLE, "Компонент перевода уже установлен.")
+            return
+        if not messagebox.askyesno(APP_TITLE, "Установить компонент перевода (Argos Translate)?\n"
+                                   "Нужен интернет, это может занять несколько минут."):
+            return
+        self._run_task("Устанавливаю компонент перевода… это может занять несколько минут.",
+                       tr.install_component, None)
+
+    def install_packs(self):
+        if not tr.component_installed():
+            messagebox.showinfo(APP_TITLE, "Сначала установите компонент перевода (пункт 2).")
+            return
+        sources, tgt = self.needed_sources()
+        pairs = [(c, tgt) for c in sources if c != tgt]
+        if not pairs:
+            messagebox.showinfo(APP_TITLE, "Для выбранных языков перевод не нужен.")
+            return
+
+        def work():
+            msgs, ok_all = [], True
+            for s, t in pairs:
+                ok, msg = tr.install_pair(s, t)
+                ok_all &= ok
+                msgs.append(msg)
+            return ok_all, "\n".join(msgs)
+
+        self._run_task("Скачиваю языковые пакеты для перевода…", work, None)
+
+    # --- одна кнопка: всё нужное для выбранной пары языков
+    def download_language_pack(self):
+        if self.lang_busy:
+            messagebox.showinfo(APP_TITLE, "Подождите, предыдущая операция ещё идёт.")
+            return
+        self.lang_busy = True
+        self.btn_all.state(["disabled"])
+        st = {"pct": 0.0, "text": "Проверяю, что уже установлено…", "done": False, "ok": True, "msg": "",
+              "steps": [], "cur": None, "t0": time.time(), "indet": False}
+        self.pack_state = st
+        self.pack_bar["value"] = 0
+        log("Загружаю языковой пакет…")
+        sources, tgt = self.needed_sources()
+
+        def run_step(name, weight, indet, fn):
+            st["cur"] = {"name": name, "w": weight, "p": 0.0}
+            st["text"], st["indet"], st["t0"] = name, indet, time.time()
+            ok, msg = fn(lambda p: st["cur"].__setitem__("p", float(p)))
+            st["steps"].append(weight)
+            st["cur"] = None
+            return ok, msg
+
+        def work():
+            try:
+                need_ocr = [c for c in sources if tr.LANGS[c]["cap"] and not ocr_available(c)]
+                need_pairs = [(c, tgt) for c in sources if c != tgt and not tr.pair_ready(c, tgt)]
+                need_comp = bool(need_pairs) and not tr.component_installed()
+                voice_key = None
+                if self.cfg["engine"] == "piper":
+                    k = get_voice(self.cfg, "piper", tgt)
+                    if k and not piper_available(k):
+                        voice_key = k
+                plan = []
+                if need_ocr:
+                    plan.append(("Распознавание текста Windows (подтвердите запрос администратора)", 10, True,
+                                 lambda cb: tr.install_ocr(need_ocr)))
+                if need_comp:
+                    plan.append(("Компонент перевода (Argos Translate)", 25, True, lambda cb: tr.install_component()))
+                if need_pairs:
+                    def packs(cb):
+                        msgs, ok_all = [], True
+                        for i, (s_, t_) in enumerate(need_pairs):
+                            ok, msg = tr.install_pair(s_, t_, lambda p, i=i: cb((i * 100 + p) / len(need_pairs)))
+                            ok_all &= ok
+                            msgs.append(msg)
+                            if not ok:
+                                break
+                        return ok_all, "\n".join(msgs)
+                    plan.append(("Языковые пакеты перевода", 45, False, packs))
+                if voice_key:
+                    def voice(cb):
+                        download_piper_voice(voice_key, cb)
+                        return True, ""
+                    plan.append(("Голос для выбранного языка", 20, False, voice))
+                total = sum(w for _, w, _, _ in plan) or 1
+                st["total"] = total
+                if not plan:
+                    st["msg"] = "Всё уже установлено."
+                for name, w, indet, fn in plan:
+                    ok, msg = run_step(name, w, indet, fn)
+                    if not ok:
+                        st["ok"], st["msg"] = False, f"{name}: {msg}"
+                        break
+                if st["ok"] and need_ocr:
+                    # Windows мог не подхватить язык без перезапуска программы
+                    self.reader.engine_fail.clear()
+                    if any(not ocr_available(c) for c in need_ocr):
+                        st["ok"] = False
+                        st["msg"] = ("Распознавание текста установлено, но Windows его ещё не показывает. "
+                                     "Перезапустите программу (или компьютер) и нажмите кнопку ещё раз.")
+            except Exception as e:
+                st["ok"], st["msg"] = False, str(e)
+            st["done"] = True
+
+        threading.Thread(target=work, daemon=True).start()
+        self.poll_language_pack()
+
+    def poll_language_pack(self):
+        st = self.pack_state
+        total = st.get("total") or 1
+        base = sum(st["steps"])
+        cur = st["cur"]
+        frac = 0.0
+        if cur:
+            if st["indet"]:
+                frac = 0.9 * (1 - math.exp(-(time.time() - st["t0"]) / 45.0))
+            else:
+                frac = cur["p"] / 100.0
+            base += cur["w"] * frac
+        pct = 100.0 if (st["done"] and st["ok"]) else min(99.0, base * 100.0 / total) if st.get("total") else 0.0
+        self.pack_bar["value"] = pct
+        if not st["done"]:
+            self.pack_text.set(f"{st['text']} — {int(pct)}%")
+            self.root.after(250, self.poll_language_pack)
+            return
+        self.lang_busy = False
+        self.btn_all.state(["!disabled"])
+        if st["ok"]:
+            self.pack_text.set("Готово: всё нужное установлено — 100%")
+            log(st["msg"] or "Языковой пакет загружен.")
+            self.speaker.warmup()
+        else:
+            self.pack_text.set("Ошибка: " + st["msg"])
+            log("Ошибка загрузки: " + st["msg"])
+            messagebox.showerror(APP_TITLE, st["msg"] or "Не удалось выполнить операцию.")
+        self.refresh_lang_status()
+        self.refresh_voice_list()
+
+    def test_translation(self):
+        tgt = self.cfg["target_lang"]
+        sample = tr.LANGS[tgt]["sample"]
+        log(f"Пример ({tr.LANGS[tgt]['name']}): {sample}")
+        self.speaker.stop()
+        self.speaker.say(sample)
+
+    # ------------------------------------------------------------------ вкладка «Обновления»
+    def build_update_tab(self, nb):
+        f = ttk.Frame(nb)
+        nb.add(f, text="Обновления")
+
+        vf = ttk.LabelFrame(f, text="Версия")
+        vf.pack(fill="x", padx=8, pady=8)
+        ttk.Label(vf, text=f"Установлена версия: {VERSION}").pack(anchor="w", padx=10, pady=8)
+
+        gf = ttk.LabelFrame(f, text="Обновление с GitHub")
+        gf.pack(fill="x", padx=8, pady=4)
+        row = ttk.Frame(gf)
+        row.pack(fill="x", padx=10, pady=(8, 4))
+        ttk.Label(row, text="Репозиторий:").pack(side="left")
+        self.repo_var = tk.StringVar(value=self.cfg["github_repo"])
+        e = ttk.Entry(row, textvariable=self.repo_var, width=36)
+        e.pack(side="left", padx=8)
+        e.bind("<FocusOut>", lambda _e: self.on_repo())
+        e.bind("<Return>", lambda _e: self.on_repo())
+        ttk.Label(gf, justify="left", wraplength=540,
+                  text="Формат: владелец/репозиторий (например, ivan/subtitle-voice) или ссылка на GitHub. "
+                       "Репозиторий должен быть публичным."
+                  ).pack(anchor="w", padx=10)
+        self.check(gf, "Проверять обновления при запуске", "check_updates")
+        ttk.Button(gf, text="Проверить обновления", command=lambda: self.check_updates(True)).pack(anchor="w", padx=10, pady=(2, 8))
+
+        ff = ttk.LabelFrame(f, text="Обновление из файла")
+        ff.pack(fill="x", padx=8, pady=4)
+        ttk.Label(ff, justify="left", wraplength=540,
+                  text="Если у вас есть новый архив программы (zip), выберите его: файлы заменятся, "
+                       "настройки и голоса сохранятся."
+                  ).pack(anchor="w", padx=10, pady=(8, 4))
+        ttk.Button(ff, text="Установить обновление из zip-файла…", command=self.update_from_file).pack(anchor="w", padx=10, pady=(0, 8))
+
+        self.upd_status = tk.StringVar(value="")
+        ttk.Label(f, textvariable=self.upd_status, justify="left", wraplength=560).pack(anchor="w", padx=12, pady=6)
+        self.upd_busy = False
+
+    def on_repo(self):
+        raw = self.repo_var.get()
+        repo = updater.normalize_repo(raw) if raw.strip() else ""
+        if raw.strip() and not repo:
+            self.upd_status.set("Неверный формат репозитория. Нужно: владелец/репозиторий")
+            return
+        self.cfg["github_repo"] = repo
+        self.repo_var.set(repo)
+        self.schedule_save()
+
+    def check_updates(self, manual):
+        self.on_repo()
+        repo = self.cfg["github_repo"]
+        if not repo:
+            if manual:
+                messagebox.showinfo(APP_TITLE, "Укажите репозиторий GitHub (владелец/репозиторий) и повторите.")
+            return
+        if self.upd_busy:
+            return
+        self.upd_busy = True
+        self.upd_status.set("Проверяю обновления…")
+
+        def work():
+            try:
+                info = updater.check_latest(repo)
+                self.ui_q.put(lambda: self._on_checked(info, manual))
+            except Exception as e:
+                self.ui_q.put(lambda: self._on_check_failed(str(e), manual))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_check_failed(self, msg, manual):
+        self.upd_busy = False
+        self.upd_status.set("Не удалось проверить обновления: " + msg)
+        log("Проверка обновлений: " + msg)
+        if manual:
+            messagebox.showwarning(APP_TITLE, msg)
+
+    def _on_checked(self, info, manual):
+        self.upd_busy = False
+        if not info["newer"]:
+            self.upd_status.set(f"У вас последняя версия ({VERSION}).")
+            if manual:
+                messagebox.showinfo(APP_TITLE, f"У вас последняя версия ({VERSION}).")
+            return
+        self.upd_status.set(f"Доступна новая версия: {info['tag']}")
+        log(f"Доступна новая версия {info['tag']}.")
+        if not info["url"]:
+            messagebox.showinfo(APP_TITLE, f"Доступна версия {info['tag']}, но в релизе нет файла для установки.\n{info['page']}")
+            return
+        self.show_window()
+        notes = info["notes"][:600]
+        text = f"Доступна новая версия {info['tag']} (у вас {VERSION}).\n"
+        if notes:
+            text += f"\nЧто нового:\n{notes}\n"
+        text += "\nУстановить сейчас?"
+        if messagebox.askyesno(APP_TITLE, text):
+            self.install_update(info)
+
+    def install_update(self, info):
+        if self.upd_busy:
+            return
+        self.upd_busy = True
+        self.upd_status.set("Скачиваю обновление… 0%")
+        prog = {"p": 0}
+
+        def work():
+            try:
+                tmp = updater.temp_file(".exe" if info["kind"] == "installer" else ".zip")
+                updater.download(info["url"], tmp, lambda p: prog.__setitem__("p", p))
+                if info["kind"] == "installer":
+                    self.ui_q.put(lambda: self._run_installer(tmp))
+                    return
+                updated = updater.apply_zip(tmp)
+                self.ui_q.put(lambda: self._update_done(updated))
+            except Exception as e:
+                self.ui_q.put(lambda: self._update_failed(str(e)))
+
+        def tick():
+            if self.upd_busy and prog["p"] < 100:
+                self.upd_status.set(f"Скачиваю обновление… {prog['p']}%")
+                self.root.after(300, tick)
+
+        threading.Thread(target=work, daemon=True).start()
+        tick()
+
+    def update_from_file(self):
+        if self.upd_busy:
+            return
+        path = filedialog.askopenfilename(title="Выберите архив с новой версией", filetypes=[("Zip-архив", "*.zip")])
+        if not path:
+            return
+        self.upd_busy = True
+        self.upd_status.set("Устанавливаю обновление…")
+
+        def work():
+            try:
+                updated = updater.apply_zip(path)
+                self.ui_q.put(lambda: self._update_done(updated))
+            except Exception as e:
+                self.ui_q.put(lambda: self._update_failed(str(e)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_failed(self, msg):
+        self.upd_busy = False
+        self.upd_status.set("Не удалось обновить: " + msg)
+        log("Ошибка обновления: " + msg)
+        messagebox.showerror(APP_TITLE, "Не удалось обновить программу.\n\n" + msg)
+
+    def _update_done(self, updated):
+        self.upd_busy = False
+        log("Обновлены файлы: " + ", ".join(updated))
+        self.upd_status.set("Обновление установлено.")
+        if messagebox.askyesno(APP_TITLE, "Обновление установлено.\nПерезапустить программу сейчас?"):
+            try:
+                updater.restart_app()
+            except Exception as e:
+                log(f"Не удалось перезапустить: {e}")
+                messagebox.showinfo(APP_TITLE, "Закройте программу и запустите её снова вручную.")
+                return
+            self.quit()
+
+    def _run_installer(self, path):
+        self.upd_busy = False
+        self.upd_status.set("Запускаю установщик…")
+        if messagebox.askyesno(APP_TITLE, "Скачан установщик новой версии.\n"
+                               "Программа закроется, и откроется установщик. Продолжить?"):
+            try:
+                updater.run_installer(path)
+            except Exception as e:
+                messagebox.showerror(APP_TITLE, f"Не удалось запустить установщик:\n{e}")
+                return
+            self.quit()

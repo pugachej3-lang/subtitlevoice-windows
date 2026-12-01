@@ -1,0 +1,157 @@
+"""Обновления программы: с GitHub (последний релиз) или из zip-файла."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from config import VERSION, log
+
+APP_DIR = Path(__file__).resolve().parent
+HEADERS = {"User-Agent": "SubtitleVoice-updater", "Accept": "application/vnd.github+json"}
+ALLOWED_EXT = {".py", ".txt", ".bat", ".md", ".iss"}
+FROZEN = bool(getattr(sys, "frozen", False))
+
+
+def parse_version(s):
+    nums = re.findall(r"\d+", s or "")
+    return tuple(int(n) for n in nums[:4]) or (0,)
+
+
+def normalize_repo(text):
+    """Принимает 'владелец/репозиторий' или ссылку на GitHub. Возвращает 'владелец/репозиторий' или ''."""
+    t = (text or "").strip()
+    t = re.sub(r"^https?://(www\.)?github\.com/", "", t)
+    t = re.sub(r"\.git$", "", t).strip("/")
+    t = "/".join(t.split("/")[:2])
+    return t if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", t) else ""
+
+
+def check_latest(repo):
+    """Спрашивает GitHub о последнем релизе. Возвращает словарь или бросает RuntimeError."""
+    url = f"https://api.github.com/repos/{repo}/releases/latest"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=HEADERS), timeout=20) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise RuntimeError("Репозиторий или релиз не найден. Репозиторий должен быть публичным и иметь хотя бы один релиз.")
+        raise RuntimeError(f"GitHub ответил ошибкой {e.code}.")
+    except Exception as e:
+        raise RuntimeError(f"Нет связи с GitHub: {e}")
+
+    tag = data.get("tag_name") or ""
+    assets = data.get("assets") or []
+    kind, link = "zip", None
+    if FROZEN:
+        for a in assets:
+            n = (a.get("name") or "").lower()
+            if n.endswith(".exe") and "setup" in n:
+                kind, link = "installer", a.get("browser_download_url")
+                break
+    else:
+        for a in assets:
+            if (a.get("name") or "").lower().endswith(".zip"):
+                link = a.get("browser_download_url")
+                break
+        if not link:
+            link = data.get("zipball_url")
+    return {
+        "tag": tag,
+        "newer": parse_version(tag) > parse_version(VERSION),
+        "url": link,
+        "kind": kind,
+        "notes": (data.get("body") or "").strip(),
+        "page": data.get("html_url") or "",
+    }
+
+
+def download(url, dest, progress=None):
+    req = urllib.request.Request(url, headers={"User-Agent": HEADERS["User-Agent"]})
+    with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = r.read(1 << 16)
+            if not chunk:
+                break
+            f.write(chunk)
+            done += len(chunk)
+            if progress and total:
+                progress(int(done * 100 / total))
+
+
+def apply_zip(zip_path):
+    """Заменяет файлы программы файлами из архива. Возвращает список обновлённых файлов."""
+    if FROZEN:
+        raise RuntimeError("Версия .exe обновляется установщиком, а не архивом.")
+    with zipfile.ZipFile(zip_path) as z:
+        names = [n for n in z.namelist() if not n.endswith("/")]
+        roots = [n[: -len("app.py")] for n in names if n.rsplit("/", 1)[-1] == "app.py" and n.count("/") <= 2]
+        if not roots:
+            raise RuntimeError("В архиве нет файла app.py: это не архив программы.")
+        root = min(roots, key=len)
+        old_req = (APP_DIR / "requirements.txt").read_text(encoding="utf-8") if (APP_DIR / "requirements.txt").exists() else ""
+
+        backup = APP_DIR / "_backup"
+        shutil.rmtree(backup, ignore_errors=True)
+        backup.mkdir(exist_ok=True)
+
+        updated = []
+        for n in names:
+            if not n.startswith(root):
+                continue
+            rel = n[len(root):]
+            # только файлы верхнего уровня с разрешёнными расширениями (защита от записи вне папки)
+            if not rel or "/" in rel or "\\" in rel or rel.startswith(".") or Path(rel).suffix.lower() not in ALLOWED_EXT:
+                continue
+            target = APP_DIR / rel
+            if target.exists():
+                shutil.copy2(target, backup / rel)
+            tmp = APP_DIR / (rel + ".new")
+            tmp.write_bytes(z.read(n))
+            os.replace(tmp, target)
+            updated.append(rel)
+    if "app.py" not in updated:
+        raise RuntimeError("Не удалось обновить app.py.")
+
+    new_req = (APP_DIR / "requirements.txt").read_text(encoding="utf-8") if (APP_DIR / "requirements.txt").exists() else ""
+    if new_req != old_req:
+        log("Список библиотек изменился, обновляю…")
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        p = subprocess.run([sys.executable, "-m", "pip", "install", "-r", str(APP_DIR / "requirements.txt")],
+                           capture_output=True, text=True, creationflags=flags, timeout=1800)
+        if p.returncode != 0:
+            tail = "\n".join((p.stdout + p.stderr).strip().splitlines()[-5:])
+            raise RuntimeError("Файлы обновлены, но библиотеки не поставились:\n" + tail)
+    return updated
+
+
+def restart_app(extra_args=()):
+    """Запускает новую копию программы после выхода текущей (пока она держит блокировку одного экземпляра)."""
+    args = " ".join(extra_args)
+    if FROZEN:
+        cmd = f'ping -n 4 127.0.0.1 >nul & "{Path(sys.executable)}" {args}'
+    else:
+        exe = Path(sys.executable)
+        py = exe.with_name("pythonw.exe")
+        py = py if py.exists() else exe
+        cmd = f'ping -n 4 127.0.0.1 >nul & "{py}" "{APP_DIR / "app.py"}" {args}'
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, close_fds=True)
+
+
+def run_installer(path):
+    os.startfile(str(path))
+
+
+def temp_file(suffix):
+    fd, p = tempfile.mkstemp(prefix="subvoice_upd_", suffix=suffix)
+    os.close(fd)
+    return p
