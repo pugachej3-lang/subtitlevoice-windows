@@ -378,30 +378,8 @@ class ExtrasMixin:
                   ).pack(anchor="w", padx=10, pady=(8, 4))
         ttk.Button(of, text="⬇ Обновить программу одной кнопкой", command=self.one_click_update).pack(anchor="w", padx=10, pady=(0, 8))
 
-        gf = ttk.LabelFrame(f, text="Обновление с GitHub")
-        gf.pack(fill="x", padx=8, pady=4)
-        row = ttk.Frame(gf)
-        row.pack(fill="x", padx=10, pady=(8, 4))
-        ttk.Label(row, text="Репозиторий:").pack(side="left")
-        self.repo_var = tk.StringVar(value=self.cfg["github_repo"])
-        e = ttk.Entry(row, textvariable=self.repo_var, width=36)
-        e.pack(side="left", padx=8)
-        e.bind("<FocusOut>", lambda _e: self.on_repo())
-        e.bind("<Return>", lambda _e: self.on_repo())
-        ttk.Label(gf, justify="left", wraplength=540,
-                  text="Формат: владелец/репозиторий (например, ivan/subtitle-voice) или ссылка на GitHub. "
-                       "Репозиторий должен быть публичным."
-                  ).pack(anchor="w", padx=10)
-        self.check(gf, "Проверять обновления при запуске", "check_updates")
-        ttk.Button(gf, text="Проверить обновления", command=lambda: self.check_updates(True)).pack(anchor="w", padx=10, pady=(2, 8))
-
-        ff = ttk.LabelFrame(f, text="Обновление из файла")
-        ff.pack(fill="x", padx=8, pady=4)
-        ttk.Label(ff, justify="left", wraplength=540,
-                  text="Если у вас есть новый архив программы (zip), выберите его: файлы заменятся, "
-                       "настройки и голоса сохранятся."
-                  ).pack(anchor="w", padx=10, pady=(8, 4))
-        ttk.Button(ff, text="Установить обновление из zip-файла…", command=self.update_from_file).pack(anchor="w", padx=10, pady=(0, 8))
+        self.repo_var = tk.StringVar(value=self.cfg["github_repo"])      # адрес обновлений задан в программе, в меню не показывается
+        self.check(of, "Проверять обновления при запуске", "check_updates")
 
         self.upd_status = tk.StringVar(value="")
         ttk.Label(f, textvariable=self.upd_status, justify="left", wraplength=560).pack(anchor="w", padx=12, pady=6)
