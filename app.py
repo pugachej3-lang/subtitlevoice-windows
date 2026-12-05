@@ -430,7 +430,7 @@ class App(ExtrasMixin):
             sources = [tgt]
         if not any(ocr_available(c) for c in sources):
             problem = "В Windows не установлено распознавание текста для выбранных языков."
-        elif (not self.cfg["translate_off"] and any(c != tgt for c in sources)
+        elif (not self.cfg["translate_off"] and any(not tr.same_language(c, tgt) and tr.pair_possible(c, tgt) for c in sources)
               and not tr.component_installed()):
             problem = "Не установлен компонент перевода."
         if problem:

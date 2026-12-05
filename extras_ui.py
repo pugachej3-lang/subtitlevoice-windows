@@ -149,8 +149,10 @@ class ExtrasMixin:
                 ocr = ocr_available(c)
                 if not ocr:
                     missing_ocr.append(c)
-                if c == tgt:
+                if tr.same_language(c, tgt):
                     tmark = "перевод не нужен"
+                elif not tr.pair_possible(c, tgt):
+                    tmark = "перевод офлайн недоступен (текст на этом языке только озвучивается)"
                 else:
                     ready = tr.pair_ready(c, tgt)
                     if not ready:
@@ -229,7 +231,7 @@ class ExtrasMixin:
             messagebox.showinfo(APP_TITLE, "Сначала установите компонент перевода (пункт 2).")
             return
         sources, tgt = self.needed_sources()
-        pairs = [(c, tgt) for c in sources if c != tgt]
+        pairs = [(c, tgt) for c in sources if not tr.same_language(c, tgt) and tr.pair_possible(c, tgt)]
         if not pairs:
             messagebox.showinfo(APP_TITLE, "Для выбранных языков перевод не нужен.")
             return
@@ -269,7 +271,7 @@ class ExtrasMixin:
         def work():
             try:
                 need_ocr = [c for c in sources if tr.LANGS[c]["cap"] and not ocr_available(c)]
-                need_pairs = [(c, tgt) for c in sources if c != tgt and not tr.pair_ready(c, tgt)]
+                need_pairs = [(c, tgt) for c in sources if not tr.same_language(c, tgt) and tr.pair_possible(c, tgt) and not tr.pair_ready(c, tgt)]
                 need_comp = bool(need_pairs) and not tr.component_installed()
                 voice_key = None
                 if self.cfg["engine"] == "piper":

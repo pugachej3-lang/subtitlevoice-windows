@@ -207,6 +207,22 @@ def _installed_route(src_code, dst_code):
     return src.get_translation(dst)
 
 
+# языки, для которых в офлайн-переводчике Argos нет языковых пакетов: их можно только озвучивать
+NO_PACK = {"hr", "sr"}
+
+
+def same_language(a, b):
+    """Один и тот же язык для озвучки (хорватский и сербский почти не различаются при распознавании)."""
+    return a == b or (a in NO_PACK and b in NO_PACK)
+
+
+def pair_possible(src, dst):
+    """Есть ли вообще офлайн-перевод src -> dst."""
+    if same_language(src, dst):
+        return True
+    return LANGS[src]["argos"] not in NO_PACK and LANGS[dst]["argos"] not in NO_PACK
+
+
 def pair_ready(src, dst):
     """Можно ли переводить src -> dst (учитывает перевод через английский)."""
     if src == dst:

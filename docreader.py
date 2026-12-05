@@ -475,7 +475,7 @@ class DocWindow:
 
     # ---- план чтения по режиму ----
     def _same_lang(self):
-        return (not self.doc_lang) or self.doc_lang == self.app.target_lang()
+        return (not self.doc_lang) or tr.same_language(self.doc_lang, self.app.target_lang())
 
     def _build_items(self):
         mode = self.mode_key()

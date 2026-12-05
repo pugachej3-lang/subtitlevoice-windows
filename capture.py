@@ -21,7 +21,7 @@ from winrt.windows.media.ocr import OcrEngine
 from winrt.windows.storage.streams import DataWriter
 
 from config import log
-from translate import CJK, LANGS, OCR_LANGS, detect
+from translate import CJK, LANGS, OCR_LANGS, detect, same_language
 from translate import translate as translate_text
 
 
@@ -460,7 +460,7 @@ class Reader(threading.Thread):
 
                     tgt = self.cfg["target_lang"] if self.cfg["target_lang"] in LANGS else "ru"
                     off = bool(self.cfg["translate_off"])
-                    same = off or lang == tgt          # перевод выключен или язык совпал - только озвучка
+                    same = off or lang == tgt or same_language(lang, tgt)          # перевод выключен или язык совпал - только озвучка
                     voice_lang = lang if off else tgt
                     min_chars = int(self.cfg["min_chars"])
                     same_ratio = float(self.cfg["same_ratio"])
