@@ -26,6 +26,7 @@ import translate as tr
 from extras_ui import ExtrasMixin
 from indicator import CORNERS, Indicator
 import i18n
+import theme
 import updater
 
 HOTKEYS = {"F6": 0x75, "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F11": 0x7A, "F12": 0x7B}
@@ -41,7 +42,6 @@ class App(ExtrasMixin):
     def __init__(self, cfg, minimized=False, autostart=False):
         self.cfg = cfg
         self.root = tk.Tk()
-        import theme
         theme.apply(self.root)
         self.root.title(i18n.T(APP_TITLE))
         try:
