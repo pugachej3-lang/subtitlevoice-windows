@@ -116,10 +116,20 @@ class App(ExtrasMixin):
 
         top = ttk.Frame(body)
         top.pack(fill="x", padx=12, pady=(10, 4))
+        head = ttk.Frame(top)
+        head.pack(fill="x", pady=(0, 6))
+        try:  # торговая марка в левом верхнем углу
+            base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+            self.logo_img = tk.PhotoImage(file=str(base / "logo.png"))
+            ttk.Label(head, image=self.logo_img).pack(side="left", padx=(0, 12))
+        except Exception:
+            pass
+        info = ttk.Frame(head)
+        info.pack(side="left", fill="x", expand=True)
         self.status_var = tk.StringVar()
-        ttk.Label(top, textvariable=self.status_var, font=("Segoe UI", 13, "bold")).pack(anchor="w")
+        ttk.Label(info, textvariable=self.status_var, font=("Segoe UI", 13, "bold")).pack(anchor="w")
         self.hint_var = tk.StringVar()
-        ttk.Label(top, textvariable=self.hint_var, wraplength=660, justify="left").pack(anchor="w", pady=(0, 6))
+        ttk.Label(info, textvariable=self.hint_var, wraplength=440, justify="left").pack(anchor="w")
         row = ttk.Frame(top)
         row.pack(fill="x")
         self.start_btn = ttk.Button(row, command=self.toggle)

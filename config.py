@@ -6,7 +6,7 @@ import queue
 import time
 from pathlib import Path
 
-VERSION = "1.5.1"
+VERSION = "1.6.1"
 APP_NAME = "SubtitleVoice"
 APP_TITLE = "Озвучка субтитров"
 
@@ -40,7 +40,7 @@ DEFAULTS = {
     "overlay_pad": 10,                   # отступ плашки вокруг оригинального текста, пикс.
     "dedupe": True,                      # не повторять уже озвученные фразы
     "dedupe_memory": 300,                # сколько последних фраз помнить
-    "github_repo": "",                   # владелец/репозиторий на GitHub для обновлений
+    "github_repo": "pugachej3-lang/subtitlevoice-windows",                   # владелец/репозиторий на GitHub для обновлений
     "check_updates": True,               # проверять обновления при запуске
     "skip_speaker_name": False,          # не читать «Имя:» в начале строки
     "max_queue": 0,                      # 0 = читать всё; N = пропускать старое, если очередь больше N

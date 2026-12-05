@@ -15,8 +15,25 @@ from config import VERSION, log
 
 APP_DIR = Path(__file__).resolve().parent
 HEADERS = {"User-Agent": "SubtitleVoice-updater", "Accept": "application/vnd.github+json"}
-ALLOWED_EXT = {".py", ".txt", ".bat", ".md", ".iss"}
+ALLOWED_EXT = {".py", ".txt", ".bat", ".md", ".iss", ".png"}
 FROZEN = bool(getattr(sys, "frozen", False))
+DEFAULT_REPO = "pugachej3-lang/subtitlevoice-windows"
+
+
+def _iso_to_ts(s):
+    from datetime import datetime
+    try:
+        return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=__import__("datetime").timezone.utc).timestamp()
+    except Exception:
+        return 0.0
+
+
+def installed_stamp():
+    """Время сборки установленной копии (файл программы)."""
+    try:
+        return Path(sys.executable if FROZEN else APP_DIR / "app.py").stat().st_mtime
+    except Exception:
+        return 0.0
 
 
 def parse_version(s):
@@ -48,12 +65,13 @@ def check_latest(repo):
 
     tag = data.get("tag_name") or ""
     assets = data.get("assets") or []
-    kind, link = "zip", None
+    kind, link, stamp = "zip", None, 0.0
     if FROZEN:
         for a in assets:
             n = (a.get("name") or "").lower()
             if n.endswith(".exe") and "setup" in n:
                 kind, link = "installer", a.get("browser_download_url")
+                stamp = _iso_to_ts(a.get("updated_at") or "")
                 break
     else:
         for a in assets:
@@ -62,9 +80,15 @@ def check_latest(repo):
                 break
         if not link:
             link = data.get("zipball_url")
+    if re.search(r"\d", tag):
+        newer = parse_version(tag) > parse_version(VERSION)
+    else:  # тег вида "latest": сравниваем время сборки
+        newer = bool(stamp) and stamp > installed_stamp() + 1800
+    if tag.lower() == "latest":
+        tag = "последняя сборка"
     return {
         "tag": tag,
-        "newer": parse_version(tag) > parse_version(VERSION),
+        "newer": newer,
         "url": link,
         "kind": kind,
         "notes": (data.get("body") or "").strip(),
@@ -147,8 +171,13 @@ def restart_app(extra_args=()):
     subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, close_fds=True)
 
 
-def run_installer(path):
-    os.startfile(str(path))
+def run_installer(path, silent=False):
+    if not silent:
+        os.startfile(str(path))
+        return
+    cmd = f'ping -n 3 127.0.0.1 >nul & "{path}" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS'
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, close_fds=True)
 
 
 def temp_file(suffix):

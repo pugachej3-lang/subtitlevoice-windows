@@ -4,7 +4,7 @@
 
 [Setup]
 AppName=Озвучка субтитров
-AppVersion=1.5.1
+AppVersion=1.6.1
 AppId={{6F2C1A4E-5B7D-4E0A-9C31-A1B2C3D4E5F6}
 DefaultDirName={localappdata}\Programs\SubtitleVoice
 DefaultGroupName=Озвучка субтитров
@@ -41,7 +41,7 @@ Name: "{group}\Озвучка субтитров"; Filename: "{app}\SubtitleVoic
 Name: "{autodesktop}\Озвучка субтитров"; Filename: "{app}\SubtitleVoice.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\SubtitleVoice.exe"; Description: "{cm:LaunchProgram,Subtitle Voice}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\SubtitleVoice.exe"; Description: "{cm:LaunchProgram,Subtitle Voice}"; Flags: postinstall nowait
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{userappdata}\SubtitleVoice"

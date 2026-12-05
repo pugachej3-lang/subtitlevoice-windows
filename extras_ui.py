@@ -364,6 +364,14 @@ class ExtrasMixin:
         vf.pack(fill="x", padx=8, pady=8)
         ttk.Label(vf, text=f"Установлена версия: {VERSION}").pack(anchor="w", padx=10, pady=8)
 
+        of = ttk.LabelFrame(f, text="Автообновление")
+        of.pack(fill="x", padx=8, pady=4)
+        ttk.Label(of, justify="left", wraplength=540,
+                  text="Одна кнопка: программа сама проверит новую версию, скачает, установит и запустится снова. "
+                       "Настройки сохранятся."
+                  ).pack(anchor="w", padx=10, pady=(8, 4))
+        ttk.Button(of, text="⬇ Обновить программу одной кнопкой", command=self.one_click_update).pack(anchor="w", padx=10, pady=(0, 8))
+
         gf = ttk.LabelFrame(f, text="Обновление с GitHub")
         gf.pack(fill="x", padx=8, pady=4)
         row = ttk.Frame(gf)
@@ -403,6 +411,10 @@ class ExtrasMixin:
         self.repo_var.set(repo)
         self.schedule_save()
 
+    def one_click_update(self):
+        self.auto_install = True
+        self.check_updates(True)
+
     def check_updates(self, manual):
         self.on_repo()
         repo = self.cfg["github_repo"]
@@ -433,6 +445,8 @@ class ExtrasMixin:
 
     def _on_checked(self, info, manual):
         self.upd_busy = False
+        auto = getattr(self, "auto_install", False)
+        self.auto_install = False
         if not info["newer"]:
             self.upd_status.set(f"У вас последняя версия ({VERSION}).")
             if manual:
@@ -443,6 +457,9 @@ class ExtrasMixin:
         if not info["url"]:
             messagebox.showinfo(APP_TITLE, f"Доступна версия {info['tag']}, но в релизе нет файла для установки.\n{info['page']}")
             return
+        if auto:
+            self.install_update(info, silent=True)
+            return
         self.show_window()
         notes = info["notes"][:600]
         text = f"Доступна новая версия {info['tag']} (у вас {VERSION}).\n"
@@ -452,7 +469,7 @@ class ExtrasMixin:
         if messagebox.askyesno(APP_TITLE, text):
             self.install_update(info)
 
-    def install_update(self, info):
+    def install_update(self, info, silent=False):
         if self.upd_busy:
             return
         self.upd_busy = True
@@ -464,10 +481,10 @@ class ExtrasMixin:
                 tmp = updater.temp_file(".exe" if info["kind"] == "installer" else ".zip")
                 updater.download(info["url"], tmp, lambda p: prog.__setitem__("p", p))
                 if info["kind"] == "installer":
-                    self.ui_q.put(lambda: self._run_installer(tmp))
+                    self.ui_q.put(lambda: self._run_installer(tmp, silent))
                     return
                 updated = updater.apply_zip(tmp)
-                self.ui_q.put(lambda: self._update_done(updated))
+                self.ui_q.put(lambda: self._update_done(updated, silent))
             except Exception as e:
                 self.ui_q.put(lambda: self._update_failed(str(e)))
 
@@ -503,11 +520,11 @@ class ExtrasMixin:
         log("Ошибка обновления: " + msg)
         messagebox.showerror(APP_TITLE, "Не удалось обновить программу.\n\n" + msg)
 
-    def _update_done(self, updated):
+    def _update_done(self, updated, silent=False):
         self.upd_busy = False
         log("Обновлены файлы: " + ", ".join(updated))
         self.upd_status.set("Обновление установлено.")
-        if messagebox.askyesno(APP_TITLE, "Обновление установлено.\nПерезапустить программу сейчас?"):
+        if silent or messagebox.askyesno(APP_TITLE, "Обновление установлено.\nПерезапустить программу сейчас?"):
             try:
                 updater.restart_app()
             except Exception as e:
@@ -516,13 +533,13 @@ class ExtrasMixin:
                 return
             self.quit()
 
-    def _run_installer(self, path):
+    def _run_installer(self, path, silent=False):
         self.upd_busy = False
-        self.upd_status.set("Запускаю установщик…")
-        if messagebox.askyesno(APP_TITLE, "Скачан установщик новой версии.\n"
+        self.upd_status.set("Устанавливаю обновление, программа перезапустится…" if silent else "Запускаю установщик…")
+        if silent or messagebox.askyesno(APP_TITLE, "Скачан установщик новой версии.\n"
                                "Программа закроется, и откроется установщик. Продолжить?"):
             try:
-                updater.run_installer(path)
+                updater.run_installer(path, silent)
             except Exception as e:
                 messagebox.showerror(APP_TITLE, f"Не удалось запустить установщик:\n{e}")
                 return
