@@ -119,6 +119,7 @@ class Speaker:
         self.paused = False
         self.on_start = None          # on_start(tag) / on_end(tag): вызываются из потока воспроизведения (чтение документов)
         self.on_end = None
+        self.on_play = None           # on_play(секунды) - началась озвучка обычной фразы (для подсветки слов)
         self.last_err = ""
         self.audio_ok = True
         try:
@@ -288,6 +289,15 @@ class Speaker:
                 self._fire(self.on_end, tag)
                 continue
             self._fire(self.on_start, tag)
+            if tag is None and self.on_play is not None:
+                try:
+                    dur = pygame.mixer.Sound(path).get_length()
+                except Exception:
+                    dur = 0.0
+                try:
+                    self.on_play(dur)
+                except Exception:
+                    pass
             while (pygame.mixer.music.get_busy() or self.paused) and epoch == self.epoch:
                 time.sleep(0.03)
             try:

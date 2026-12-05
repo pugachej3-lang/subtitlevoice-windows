@@ -68,9 +68,9 @@ class TranslationOverlay:
             lines.append(cur)
         return lines
 
-    def show(self, rect, region, text, pad=10):
+    def show(self, rect, region, text, pad=10, font_pct=100):
         """rect/region: (left, top, width, height) на экране. Плашка закрывает rect, а при длинном
-        переводе растёт в пределах region."""
+        переводе растёт в пределах region. font_pct: 100 = размер шрифта как у оригинала."""
         if not self.supported:
             return
         if self.win is None:
@@ -82,15 +82,16 @@ class TranslationOverlay:
         width = max(80, min(gw, rw))
         left = max(gl, min(rl + (rw - width) // 2, gl + gw - width))
 
-        # подбираем крупнейший шрифт, при котором текст помещается в область субтитров
-        size = max(12, min(40, int(rh * 0.5) or 20))
+        # базовый размер = высота строки оригинала; потом масштаб из настроек; при нехватке места уменьшаем
+        base = max(10, int((rh - 2 * pad) * 0.8))
+        size = max(8, int(base * max(30, min(400, int(font_pct))) / 100))
         inner = max(40, width - 2 * pad)
         while True:
             fnt = tkfont.Font(family="Segoe UI", size=-size, weight="bold")
             lines = self._wrap(fnt, text, inner)
             line_h = fnt.metrics("linespace")
             text_h = line_h * len(lines)
-            if text_h + 2 * pad <= gh or size <= 10:
+            if text_h + 2 * pad <= gh or size <= 8:
                 break
             size -= 2
         height = min(gh, max(rh, text_h + 2 * pad))
@@ -98,14 +99,45 @@ class TranslationOverlay:
         top = max(gt, min(cy - height // 2, gt + gh - height))
 
         self.win.geometry(f"{int(width)}x{int(height)}+{int(left)}+{int(top)}")
-        c = self.canvas
-        c.delete("all")
-        c.create_text(width // 2, height // 2, text="\n".join(lines), fill="white", font=fnt,
-                      justify="center", anchor="center")
+        self._fnt, self._lines, self._w, self._h, self._line_h = fnt, lines, width, height, line_h
+        self._hl = -1
+        self._draw()
         if not self.visible:
             self.win.deiconify()
             self.visible = True
         self.win.attributes("-topmost", True)
+
+    def words(self):
+        return [w for ln in getattr(self, "_lines", []) for w in ln.split(" ") if w]
+
+    def _draw(self):
+        """Рисует слова по одному: белые, а озвучиваемое слово - жёлтое."""
+        c = self.canvas
+        c.delete("all")
+        fnt, lines = self._fnt, self._lines
+        y = (self._h - self._line_h * len(lines)) / 2
+        idx = 0
+        space = fnt.measure(" ")
+        for ln in lines:
+            ws = [w for w in ln.split(" ") if w]
+            total = sum(fnt.measure(w) for w in ws) + space * max(0, len(ws) - 1)
+            x = (self._w - total) / 2
+            for w in ws:
+                col = "#FFD600" if idx == self._hl else "white"
+                c.create_text(x, y, text=w, fill=col, font=fnt, anchor="nw")
+                x += fnt.measure(w) + space
+                idx += 1
+            y += self._line_h
+
+    def highlight(self, idx):
+        """Подсветить слово с номером idx (-1 = без подсветки)."""
+        if self.win is None or not self.visible or idx == getattr(self, "_hl", -1):
+            return
+        self._hl = idx
+        try:
+            self._draw()
+        except Exception:
+            pass
 
     def hide(self):
         if self.win is not None and self.visible:

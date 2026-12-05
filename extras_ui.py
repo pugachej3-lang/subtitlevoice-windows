@@ -53,6 +53,9 @@ class ExtrasMixin:
         self.check(lf, "Закрывать оригинал чёрной плашкой с переводом (режим «Окно без рамки»)", "overlay",
                    extra=lambda _v: self.on_overlay_toggle())
 
+        self.check(lf, "Подсвечивать жёлтым слова, которые озвучиваются", "overlay_highlight")
+        self.slider(lf, "Размер шрифта перевода (100% = как у оригинала)", "overlay_font_pct", 50, 250, "%", 5)
+
         af = ttk.LabelFrame(f, text="Автоопределение: какие языки могут встречаться в игре")
         af.pack(fill="x", padx=8, pady=4)
         box = ttk.Frame(af)

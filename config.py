@@ -6,7 +6,7 @@ import queue
 import time
 from pathlib import Path
 
-VERSION = "1.7.3"
+VERSION = "1.8.0"
 APP_NAME = "SubtitleVoice"
 APP_TITLE = "Озвучка субтитров"
 
@@ -37,6 +37,8 @@ DEFAULTS = {
     "voices": {},                        # выбранные голоса по языкам: {"ru": {"piper": ..., "edge": ..., "sapi": ...}}
     "translate_off": False,              # принудительно выключить перевод: только озвучка текста как есть
     "overlay": True,                     # закрывать оригинал чёрной плашкой с переводом
+    "overlay_font_pct": 100,             # размер шрифта перевода на экране, % (100 = как у оригинала)
+    "overlay_highlight": True,           # подсвечивать жёлтым слова, которые озвучиваются
     "overlay_pad": 10,                   # отступ плашки вокруг оригинального текста, пикс.
     "dedupe": True,                      # не повторять уже озвученные фразы
     "dedupe_memory": 300,                # сколько последних фраз помнить

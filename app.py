@@ -60,6 +60,8 @@ class App(ExtrasMixin):
         self.indicator = Indicator(self.root)
         self.overlay = TranslationOverlay(self.root)
         self.reader.on_overlay = self._overlay_from_thread
+        self.speaker.on_play = self._on_speech_play
+        self._hl_job = 0
         self.catalog_checked = False
 
         self.reading = False
@@ -322,9 +324,42 @@ class App(ExtrasMixin):
 
         def show():
             if self.reading and self.cfg["overlay"]:
-                self.overlay.show(rect, region, text, pad)
+                self.overlay.show(rect, region, text, pad, int(self.cfg["overlay_font_pct"]))
 
         self.ui_q.put(show)
+
+    def _on_speech_play(self, dur):
+        """Начало озвучки фразы (поток воспроизведения): запускаем подсветку слов в плашке."""
+        if not self.cfg["overlay_highlight"] or dur <= 0.2:
+            return
+        self.ui_q.put(lambda: self._start_highlight(dur))
+
+    def _start_highlight(self, dur):
+        self._hl_job += 1
+        job = self._hl_job
+        words = self.overlay.words()
+        if not words or not self.overlay.visible:
+            return
+        weights = [len(w) + 1 for w in words]
+        total = float(sum(weights))
+        bounds, acc = [], 0.0
+        for w in weights:
+            acc += w
+            bounds.append(acc / total * dur)
+        t0 = time.time()
+
+        def tick():
+            if job != self._hl_job:
+                return
+            t = time.time() - t0
+            if t >= dur:
+                self.overlay.highlight(-1)
+                return
+            i = next((k for k, b in enumerate(bounds) if t < b), len(words) - 1)
+            self.overlay.highlight(i)
+            self.root.after(40, tick)
+
+        tick()
 
     def forget_phrases(self):
         self.reader.memory.clear()

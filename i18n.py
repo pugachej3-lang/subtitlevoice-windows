@@ -66,6 +66,8 @@ D = {
         ("Close the program completely?\nVoicing will stop and the icon will disappear from the taskbar.",
          "¿Cerrar el programa por completo?\nLa voz se detendrá y el icono desaparecerá de la barra de tareas."),
     "Журнал": ("Log", "Registro"),
+    "Подсвечивать жёлтым слова, которые озвучиваются": ("Highlight the spoken words in yellow", "Resaltar en amarillo las palabras que se leen"),
+    "Размер шрифта перевода (100% = как у оригинала)": ("Translation font size (100% = same as the original)", "Tamaño de letra de la traducción (100% = como el original)"),
     "Голос": ("Voice", "Voz"),
     "Режим озвучки": ("Voicing mode", "Modo de voz"),
     "Офлайн — Piper (без интернета, без задержек)": ("Offline — Piper (no internet, no delays)", "Sin conexión — Piper (sin internet, sin retrasos)"),
