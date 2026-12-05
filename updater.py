@@ -167,8 +167,9 @@ def restart_app(extra_args=()):
         py = exe.with_name("pythonw.exe")
         py = py if py.exists() else exe
         cmd = f'ping -n 4 127.0.0.1 >nul & "{py}" "{APP_DIR / "app.py"}" {args}'
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-    subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, close_fds=True)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def run_installer(path, silent=False):
