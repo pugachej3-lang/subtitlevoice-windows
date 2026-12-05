@@ -23,6 +23,10 @@ jobs:
           if (Test-Path "dist\SubtitleVoice\selftest.txt") { Get-Content "dist\SubtitleVoice\selftest.txt" }
           if ($p.ExitCode -ne 0) { throw "selftest failed" }
           Remove-Item "dist\SubtitleVoice\selftest.txt" -ErrorAction SilentlyContinue
+      - name: Report which translation language packs exist (info)
+        shell: cmd
+        continue-on-error: true
+        run: build_env\Scripts\python.exe check_packs.py
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup -y --no-progress
