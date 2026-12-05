@@ -19,6 +19,8 @@ def pythonw_path():
 
 
 def make_icon():
+    if ICON.exists():  # готовая иконка программы лежит рядом
+        return
     from PIL import Image, ImageDraw
     img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)

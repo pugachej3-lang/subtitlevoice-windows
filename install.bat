@@ -19,6 +19,7 @@ if not exist "%APP%" mkdir "%APP%"
 copy /y "%SRC%*.py" "%APP%\" >nul
 copy /y "%SRC%requirements.txt" "%APP%\" >nul
 copy /y "%SRC%logo.png" "%APP%\" >nul
+copy /y "%SRC%icon.ico" "%APP%\" >nul
 copy /y "%SRC%uninstall.bat" "%APP%\" >nul
 if not exist "%APP%\app.py" goto copyfail
 

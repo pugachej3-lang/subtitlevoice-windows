@@ -15,7 +15,7 @@ from config import VERSION, log
 
 APP_DIR = Path(__file__).resolve().parent
 HEADERS = {"User-Agent": "SubtitleVoice-updater", "Accept": "application/vnd.github+json"}
-ALLOWED_EXT = {".py", ".txt", ".bat", ".md", ".iss", ".png"}
+ALLOWED_EXT = {".py", ".txt", ".bat", ".md", ".iss", ".png", ".ico"}
 FROZEN = bool(getattr(sys, "frozen", False))
 DEFAULT_REPO = "pugachej3-lang/subtitlevoice-windows"
 

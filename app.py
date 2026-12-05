@@ -41,6 +41,8 @@ class App(ExtrasMixin):
     def __init__(self, cfg, minimized=False, autostart=False):
         self.cfg = cfg
         self.root = tk.Tk()
+        import theme
+        theme.apply(self.root)
         self.root.title(i18n.T(APP_TITLE))
         try:
             icon = Path(__file__).with_name("icon.ico")
@@ -116,27 +118,29 @@ class App(ExtrasMixin):
 
         top = ttk.Frame(body)
         top.pack(fill="x", padx=12, pady=(10, 4))
-        head = ttk.Frame(top)
-        head.pack(fill="x", pady=(0, 6))
+        head = tk.Frame(top, bg=theme.RED_BAR, highlightbackground=theme.GOLD, highlightthickness=3)
+        head.pack(fill="x", pady=(0, 8))
         try:  # торговая марка в левом верхнем углу
             base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
             self.logo_img = tk.PhotoImage(file=str(base / "logo.png"))
-            ttk.Label(head, image=self.logo_img).pack(side="left", padx=(0, 12))
+            tk.Label(head, image=self.logo_img, bg="white", bd=0).pack(side="left", padx=10, pady=8)
         except Exception:
             pass
-        info = ttk.Frame(head)
-        info.pack(side="left", fill="x", expand=True)
+        info = tk.Frame(head, bg=theme.RED_BAR)
+        info.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        tk.Label(info, text="🎧 " + i18n.T(APP_TITLE), bg=theme.RED_BAR, fg=theme.GOLD,
+                 font=("Georgia", 20, "bold italic")).pack(anchor="w")
         self.status_var = tk.StringVar()
-        ttk.Label(info, textvariable=self.status_var, font=("Segoe UI", 13, "bold")).pack(anchor="w")
+        tk.Label(info, textvariable=self.status_var, bg=theme.RED_BAR, fg="white", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         self.hint_var = tk.StringVar()
-        ttk.Label(info, textvariable=self.hint_var, wraplength=440, justify="left").pack(anchor="w")
+        tk.Label(info, textvariable=self.hint_var, bg=theme.RED_BAR, fg="#ffe9e9", wraplength=420, justify="left").pack(anchor="w")
         row = ttk.Frame(top)
         row.pack(fill="x")
-        self.start_btn = ttk.Button(row, command=self.toggle)
+        self.start_btn = ttk.Button(row, command=self.toggle, style="Green.TButton")
         self.start_btn.pack(side="left")
-        ttk.Button(row, text="Выбрать область субтитров", command=self.pick_region).pack(side="left", padx=8)
-        ttk.Button(row, text="📄 Читать документ…", command=self.open_doc_reader).pack(side="left")
-        ttk.Button(row, text="✖ Закрыть программу полностью", command=self.close_all).pack(side="right")
+        ttk.Button(row, text="Выбрать область субтитров", command=self.pick_region, style="Orange.TButton").pack(side="left", padx=8)
+        ttk.Button(row, text="📄 Читать документ…", command=self.open_doc_reader, style="Purple.TButton").pack(side="left")
+        ttk.Button(row, text="✖ Закрыть программу полностью", command=self.close_all, style="Red.TButton").pack(side="right")
         self.region_var = tk.StringVar()
         ttk.Label(top, textvariable=self.region_var).pack(anchor="w", pady=(6, 0))
 
