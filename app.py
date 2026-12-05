@@ -41,6 +41,8 @@ TEST_PHRASE ="Проверка голоса. Так будут звучать с
 class App(ExtrasMixin):
     def __init__(self, cfg, minimized=False, autostart=False):
         self.cfg = cfg
+        if not cfg["github_repo"]:
+            cfg["github_repo"] = updater.DEFAULT_REPO
         self.root = tk.Tk()
         theme.apply(self.root)
         self.root.title(i18n.T(APP_TITLE))

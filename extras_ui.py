@@ -403,7 +403,7 @@ class ExtrasMixin:
 
     def on_repo(self):
         raw = self.repo_var.get()
-        repo = updater.normalize_repo(raw) if raw.strip() else ""
+        repo = updater.normalize_repo(raw) if raw.strip() else updater.DEFAULT_REPO
         if raw.strip() and not repo:
             self.upd_status.set("Неверный формат репозитория. Нужно: владелец/репозиторий")
             return
