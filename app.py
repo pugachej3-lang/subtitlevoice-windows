@@ -807,7 +807,34 @@ def handle_crash(exc_type, exc, tb):
         pass
 
 
+def selftest():
+    """Проверка сборки: компонент перевода встроен и загружается. Результат пишется в selftest.txt рядом с программой."""
+    lines = []
+    ok = True
+    for name in ("argostranslate.translate", "argostranslate.package", "ctranslate2", "sentencepiece"):
+        try:
+            __import__(name)
+            lines.append("OK " + name)
+        except Exception as e:
+            ok = False
+            lines.append(f"FAIL {name}: {e!r}")
+    try:
+        import argostranslate.translate as T
+        lines.append("languages installed: %d" % len(T.get_installed_languages()))
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL get_installed_languages: {e!r}")
+    lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
+    try:
+        Path(sys.executable).with_name("selftest.txt").write_text("\n".join(lines), encoding="utf-8")
+    except Exception:
+        pass
+    os._exit(0 if ok else 1)
+
+
 def main():
+    if "--selftest" in sys.argv:
+        selftest()
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)  # координаты в реальных пикселях
     except Exception:

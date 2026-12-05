@@ -149,7 +149,9 @@ def component_installed():
 def install_component():
     """Ставит библиотеку перевода через pip в окружение программы. Возвращает (успех, текст)."""
     if getattr(sys, "frozen", False):
-        return False, "В версии .exe перевод ставится только через установку из Python (install.bat)."
+        if component_installed():
+            return True, "Компонент перевода встроен в программу."
+        return False, "В этой сборке нет компонента перевода. Установите последнюю версию программы."
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         p = subprocess.run([sys.executable, "-m", "pip", "install", "argostranslate"],
