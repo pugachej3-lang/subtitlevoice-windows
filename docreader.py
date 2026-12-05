@@ -1,6 +1,7 @@
 """Чтение документов (PDF, Word, Excel, PowerPoint, TXT) вслух с подсветкой читаемого предложения."""
 import re
 import threading
+import time
 from pathlib import Path
 
 import tkinter as tk
@@ -318,13 +319,46 @@ def split_sentences(text):
     return out
 
 
+MODES = [
+    ("orig", "Читать оригинал на языке оригинала"),
+    ("keep", "Читать перевод, оригинал оставить"),
+    ("replace", "Читать перевод, заменить оригинал переводом на тех же местах"),
+    ("word", "Оригинал, затем перевод: по одному слову"),
+    ("phrase", "Оригинал, затем перевод: по фразам"),
+    ("sent", "Оригинал, затем перевод: по предложениям"),
+    ("all", "Оригинал, затем перевод: весь текст"),
+]
+_PHRASE = re.compile(r"[,;:—–]\s+")
+_WORD = re.compile(r"\w+(?:['’\-]\w+)*", re.U)
+
+
+def split_phrases(text, a0):
+    """Фразы внутри предложения: [(начало, конец)] в абсолютных смещениях (a0 - начало предложения)."""
+    cuts, pos = [], 0
+    for m in _PHRASE.finditer(text):
+        end = m.start() + 1
+        if end - pos >= 12:
+            cuts.append((pos, end))
+            pos = m.end()
+    cuts.append((pos, len(text)))
+    if len(cuts) > 1 and cuts[-1][1] - cuts[-1][0] < 12:      # короткий хвост присоединяем к предыдущей фразе
+        a, _ = cuts[-2]
+        cuts = cuts[:-2] + [(a, len(text))]
+    return [(a0 + a, a0 + b) for a, b in cuts if text[a:b].strip()]
+
+
 class DocWindow:
     AHEAD = 3
 
     def __init__(self, app):
         self.app = app
         self.sp = app.speaker
-        self.sents = []           # (start, end, озвучиваемый текст)
+        self.blocks = []
+        self.sents = []           # (start, end, текст предложения)
+        self.items = []           # план чтения: dict(i, kind 'o'|'t', a, b, src)
+        self.resolved = {}
+        self.trc = {}
+        self.replaced = set()
         self.idx = 0
         self.fed = 0
         self.gen = 0
@@ -334,30 +368,33 @@ class DocWindow:
         self.size = 13
         self.win = tk.Toplevel(app.root)
         self.win.title("Чтение документа")
-        self.win.geometry("820x640")
+        self.win.geometry("860x700")
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         bar = ttk.Frame(self.win)
         bar.pack(fill="x", padx=8, pady=6)
-        ttk.Button(bar, text="📂 Открыть…", command=self.open_file).pack(side="left")
+        ttk.Button(bar, text="📂 Открыть…", command=self.open_file, style="Purple.TButton").pack(side="left")
         ttk.Button(bar, text="⏮", width=3, command=lambda: self.jump(-1)).pack(side="left", padx=(10, 0))
-        self.play_btn = ttk.Button(bar, text="▶ Читать", command=self.toggle)
+        self.play_btn = ttk.Button(bar, text="▶ Читать", command=self.toggle, style="Green.TButton")
         self.play_btn.pack(side="left", padx=2)
         ttk.Button(bar, text="⏭", width=3, command=lambda: self.jump(1)).pack(side="left")
-        ttk.Button(bar, text="■ Стоп", command=self.stop).pack(side="left", padx=2)
+        ttk.Button(bar, text="■ Стоп", command=self.stop, style="Red.TButton").pack(side="left", padx=2)
         ttk.Button(bar, text="A−", width=3, command=lambda: self.font(-1)).pack(side="right")
         ttk.Button(bar, text="A+", width=3, command=lambda: self.font(1)).pack(side="right", padx=2)
         bar2 = ttk.Frame(self.win)
         bar2.pack(fill="x", padx=8)
-        ttk.Label(bar2, text="Язык чтения:").pack(side="left")
-        self.mode = tk.StringVar(value="Как в документе")
-        self.mode_cb = ttk.Combobox(bar2, textvariable=self.mode, state="readonly", width=34,
-                                    values=["Как в документе", "Переводить на язык озвучки"])
+        ttk.Label(bar2, text="Режим чтения:").pack(side="left")
+        self.mode = tk.StringVar(value=MODES[0][1])
+        self.mode_cb = ttk.Combobox(bar2, textvariable=self.mode, state="readonly", width=62,
+                                    values=[m[1] for m in MODES])
         self.mode_cb.pack(side="left", padx=6)
-        self.mode_cb.bind("<<ComboboxSelected>>", lambda e: self.restart_here())
+        self.mode_cb.bind("<<ComboboxSelected>>", lambda e: self.on_mode())
         self.info = tk.StringVar(value="Откройте файл: PDF, Word, Excel, PowerPoint, книгу (EPUB, FB2, DjVu) или TXT. Двойной щелчок по тексту - читать с этого места.")
-        ttk.Label(self.win, textvariable=self.info, wraplength=790, justify="left").pack(fill="x", padx=8, pady=4)
+        ttk.Label(self.win, textvariable=self.info, wraplength=830, justify="left").pack(fill="x", padx=8, pady=4)
+        self.cur_var = tk.StringVar(value="")
+        ttk.Label(self.win, textvariable=self.cur_var, wraplength=830, justify="left",
+                  font=("Segoe UI", 11, "bold"), foreground="#14288c").pack(fill="x", padx=8)
         fr = ttk.Frame(self.win)
-        fr.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        fr.pack(fill="both", expand=True, padx=8, pady=(4, 8))
         self.text = tk.Text(fr, wrap="word", font=("Segoe UI", self.size), padx=10, pady=8, spacing3=4)
         sb = ttk.Scrollbar(fr, command=self.text.yview)
         self.text.configure(yscrollcommand=sb.set)
@@ -369,6 +406,10 @@ class DocWindow:
         self.text.bind("<Key>", lambda e: "break" if e.state & 4 == 0 and e.keysym not in ("Up", "Down", "Prior", "Next") else None)
         self.sp.on_start = self._on_start
         self.sp.on_end = self._on_end
+
+    def mode_key(self):
+        v = self.mode.get()
+        return next((k for k, t in MODES if t == v), "orig")
 
     # ---- загрузка ----
     def open_file(self, path=None):
@@ -390,6 +431,28 @@ class DocWindow:
             self.app.ui_q.put(lambda: self._loaded(path, blocks, err))
         threading.Thread(target=work, daemon=True).start()
 
+    def _render(self):
+        """Выводит исходный текст; каждое предложение получает свою метку s<номер>, чтобы его можно было заменить переводом."""
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.sents = []
+        self.replaced = set()
+        full = ""
+        for head, body in self.blocks:
+            if head:
+                full += head + "\n"
+                self.text.insert("end", head + "\n", "head")
+            base = len(full)
+            full += body + "\n\n"
+            pos = 0
+            for a, b in split_sentences(body):
+                if a > pos:
+                    self.text.insert("end", body[pos:a])
+                self.text.insert("end", body[a:b], (f"s{len(self.sents)}",))
+                self.sents.append((base + a, base + b, body[a:b].strip()))
+                pos = b
+            self.text.insert("end", body[pos:] + "\n\n")
+
     def _loaded(self, path, blocks, err):
         if not self.win.winfo_exists():
             return
@@ -397,35 +460,89 @@ class DocWindow:
             self.info.set("Не удалось прочитать текст из файла.")
             messagebox.showwarning("Чтение документа", err or "В файле не найден текст.\nЕсли это скан (картинки) - распознавание сканов не поддерживается.", parent=self.win)
             return
-        self.text.configure(state="normal")
-        self.text.delete("1.0", "end")
-        self.sents = []
-        full = ""
-        for head, body in blocks:
-            if head:
-                s = len(full)
-                full += head + "\n"
-                self.text.insert("end", head + "\n", "head")
-            base = len(full)
-            full += body + "\n\n"
-            self.text.insert("end", body + "\n\n")
-            for a, b in split_sentences(body):
-                self.sents.append((base + a, base + b, body[a:b].strip()))
+        self.blocks = blocks
+        self.trc = {}
+        self._render()
         self.idx = 0
         sample = " ".join(s[2] for s in self.sents[:40])[:2000]
         self.doc_lang, _ = tr.detect(sample)
         nm = tr.LANGS.get(self.doc_lang, {}).get("name", "не определён") if self.doc_lang else "не определён"
-        self.info.set(f"{Path(path).name} — предложений: {len(self.sents)}. Язык документа: {nm}.")
+        self.info.set(f"{Path(path).name} — предложений: {len(self.sents)}. Язык документа: {nm}. "
+                      f"Перевод на: {tr.LANGS[self.app.target_lang()]['name']} (меняется на вкладке «Язык и перевод»).")
         self.text.see("1.0")
         self.text.focus_set()
+        self.items = self._build_items()
+
+    # ---- план чтения по режиму ----
+    def _same_lang(self):
+        return (not self.doc_lang) or self.doc_lang == self.app.target_lang()
+
+    def _build_items(self):
+        mode = self.mode_key()
+        if self._same_lang():
+            mode = "orig"                     # язык документа совпадает с языком озвучки - переводить нечего
+        items = []
+        S = self.sents
+        if mode == "orig":
+            items = [dict(i=i, kind="o", a=None, b=None, src=t) for i, (_, _, t) in enumerate(S)]
+        elif mode in ("keep", "replace"):
+            items = [dict(i=i, kind="t", a=None, b=None, src=t) for i, (_, _, t) in enumerate(S)]
+        elif mode == "sent":
+            for i, (_, _, t) in enumerate(S):
+                items.append(dict(i=i, kind="o", a=None, b=None, src=t))
+                items.append(dict(i=i, kind="t", a=None, b=None, src=t))
+        elif mode == "all":
+            items = [dict(i=i, kind="o", a=None, b=None, src=t) for i, (_, _, t) in enumerate(S)]
+            items += [dict(i=i, kind="t", a=None, b=None, src=t) for i, (_, _, t) in enumerate(S)]
+        elif mode == "phrase":
+            for i, (a, b, t) in enumerate(S):
+                for pa, pb in split_phrases(t, a):
+                    seg = t[pa - a:pb - a].strip()
+                    for kind in ("o", "t"):
+                        items.append(dict(i=i, kind=kind, a=pa, b=pb, src=seg))
+        elif mode == "word":
+            for i, (a, b, t) in enumerate(S):
+                for m in _WORD.finditer(t):
+                    w = m.group(0)
+                    if not any(c.isalpha() for c in w):
+                        continue
+                    for kind in ("o", "t"):
+                        items.append(dict(i=i, kind=kind, a=a + m.start(), b=a + m.end(), src=w))
+        return items
+
+    def on_mode(self):
+        was_playing = self.playing
+        cur = self.items[self.idx]["i"] if self.items and self.idx < len(self.items) else 0
+        self.stop()
+        if self.replaced and self.mode_key() != "replace":
+            self._render()                     # возвращаем оригинальный текст на экран
+        self.items = self._build_items()
+        self.idx = next((k for k, it in enumerate(self.items) if it["i"] >= cur), 0)
+        self.cur_var.set("")
+        if was_playing:
+            self.start(self.idx)
 
     # ---- чтение ----
-    def _tr_args(self):
-        """(lang для голоса, translate)"""
+    def _translate(self, text):
+        if text in self.trc:
+            return self.trc[text]
+        out = None
+        try:
+            out = tr.translate(text, self.doc_lang, self.app.target_lang())
+        except Exception as e:
+            log(f"Перевод документа: {e}")
+        self.trc[text] = out
+        return out
+
+    def _resolve(self, it):
+        """(текст для озвучки, язык голоса). Перевод берётся на язык из «Язык и перевод», голос - из «Голос»."""
         tgt = self.app.target_lang()
-        if self.mode.get().startswith("Перев") and self.doc_lang and self.doc_lang != tgt:
-            return tgt, (self.doc_lang, tgt)
-        return (self.doc_lang or None), None
+        if it["kind"] == "t":
+            t = self._translate(it["src"])
+            if t:
+                return t, tgt
+            return it["src"], (self.doc_lang or None)       # перевод недоступен - читаем оригинал
+        return it["src"], (self.doc_lang or None)
 
     def toggle(self):
         if not self.sents:
@@ -442,27 +559,38 @@ class DocWindow:
         else:
             self.start(self.idx)
 
-    def start(self, i):
-        if not self.sents:
+    def start(self, k):
+        key = (self.mode_key(), self.doc_lang, self.app.target_lang())
+        if not self.items or (not self.playing and key != getattr(self, "items_key", None)):
+            cur = self.items[min(k, len(self.items) - 1)]["i"] if self.items else 0
+            self.items = self._build_items()
+            k = next((n for n, it in enumerate(self.items) if it["i"] >= cur), 0)
+        self.items_key = key
+        if not self.items:
             return
         self.sp.stop()
         self.gen += 1
-        self.idx = max(0, min(i, len(self.sents) - 1))
+        self.idx = max(0, min(k, len(self.items) - 1))
         self.fed = self.idx
+        self.resolved = {}
         self.playing, self.paused = True, False
         self.play_btn.configure(text="⏸ Пауза")
         self._show(self.idx)
-        self._feed()
+        threading.Thread(target=self._feeder, args=(self.gen,), daemon=True).start()
 
-    def restart_here(self):
-        if self.playing:
-            self.start(self.idx)
-
-    def _feed(self):
-        lang, trans = self._tr_args()
-        while self.playing and self.fed < len(self.sents) and self.fed - self.idx < self.AHEAD:
-            self.sp.say(self.sents[self.fed][2], lang, tag=(self.gen, self.fed), translate=trans)
-            self.fed += 1
+    def _feeder(self, gen):
+        """Фоновый поток: переводит и ставит в очередь озвучки несколько пунктов плана вперёд."""
+        while self.playing and self.gen == gen:
+            if self.fed < len(self.items) and self.fed - self.idx < self.AHEAD:
+                k = self.fed
+                text, lang = self._resolve(self.items[k])
+                if self.gen != gen:
+                    return
+                self.resolved[k] = text
+                self.sp.say(text, lang, tag=(gen, k))
+                self.fed += 1
+            else:
+                time.sleep(0.08)
 
     def stop(self):
         self.gen += 1
@@ -477,29 +605,56 @@ class DocWindow:
             pass
 
     def jump(self, d):
-        if not self.sents:
+        """Переход на предыдущее/следующее предложение."""
+        if not self.items:
             return
-        i = max(0, min(self.idx + d, len(self.sents) - 1))
+        cur = self.items[min(self.idx, len(self.items) - 1)]["i"]
+        target = cur + d
+        k = next((n for n, it in enumerate(self.items) if it["i"] >= target and it["kind"] == "o"), None)
+        if k is None:
+            k = next((n for n, it in enumerate(self.items) if it["i"] >= target), len(self.items) - 1)
         if self.playing:
-            self.start(i)
+            self.start(k)
         else:
-            self.idx = i
-            self._show(i)
+            self.idx = k
+            self._show(k)
 
     def on_dbl(self, e):
         if not self.sents:
             return
-        off = len(self.text.get("1.0", self.text.index(f"@{e.x},{e.y}")))
-        for i, (a, b, _) in enumerate(self.sents):
-            if off <= b:
-                self.win.after(10, lambda i=i: self.start(i))
-                return
+        pos = self.text.index(f"@{e.x},{e.y}")
+        i = None
+        for nm in self.text.tag_names(pos):
+            if re.fullmatch(r"s\d+", nm):
+                i = int(nm[1:])
+                break
+        if i is None:                                   # щелчок между предложениями - ближайшее следующее
+            for n in range(len(self.sents)):
+                rng = self.text.tag_ranges(f"s{n}")
+                if rng and self.text.compare(rng[0], ">=", pos):
+                    i = n
+                    break
+        if i is None:
+            return
+        k = next((n for n, it in enumerate(self.items) if it["i"] >= i), 0)
+        self.win.after(10, lambda k=k: self.start(k))
 
-    def _show(self, i):
+    def _show(self, k):
+        if not self.items:
+            return
+        it = self.items[k]
         self.text.tag_remove("cur", "1.0", "end")
-        a, b, _ = self.sents[i]
-        self.text.tag_add("cur", f"1.0+{a}c", f"1.0+{b}c")
-        self.text.see(f"1.0+{a}c")
+        try:
+            if it["a"] is None:
+                rng = self.text.tag_ranges(f"s{it['i']}")
+                if rng:
+                    self.text.tag_add("cur", rng[0], rng[1])
+                    self.text.see(rng[0])
+            else:
+                self.text.tag_add("cur", f"1.0+{it['a']}c", f"1.0+{it['b']}c")
+                self.text.see(f"1.0+{it['a']}c")
+        except Exception:
+            pass
 
     # вызываются из потока воспроизведения
     def _on_start(self, tag):
@@ -512,18 +667,34 @@ class DocWindow:
         if not self.playing or tag[0] != self.gen or not self.win.winfo_exists():
             return
         self.idx = tag[1]
+        it = self.items[self.idx]
+        spoken = self.resolved.get(self.idx, "")
+        if it["kind"] == "t":
+            self.cur_var.set("Перевод: " + spoken)
+            if self.mode_key() == "replace" and it["i"] not in self.replaced and spoken and spoken != it["src"]:
+                self._replace(it["i"], spoken)
+        else:
+            self.cur_var.set("")
         self._show(self.idx)
+
+    def _replace(self, i, new_text):
+        """Заменяет предложение на экране переводом, на том же месте."""
+        rng = self.text.tag_ranges(f"s{i}")
+        if not rng:
+            return
+        self.text.replace(rng[0], rng[1], new_text, (f"s{i}",))
+        self.replaced.add(i)
 
     def _ui_end(self, tag):
         if not self.playing or tag[0] != self.gen or not self.win.winfo_exists():
             return
         self.idx = tag[1] + 1
-        if self.idx >= len(self.sents):
+        if self.idx >= len(self.items):
             self.idx = 0
             self.stop()
+            self.cur_var.set("")
             self.info.set("Чтение закончено.")
             return
-        self._feed()
 
     def font(self, d):
         self.size = max(8, min(36, self.size + d))
