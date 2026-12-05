@@ -1,5 +1,6 @@
 """Вкладки «Язык и перевод» и «Обновления» (подмешивается в главное окно)."""
 import math
+import os
 import threading
 import time
 import tkinter as tk
@@ -546,4 +547,7 @@ class ExtrasMixin:
             except Exception as e:
                 messagebox.showerror(APP_TITLE, f"Не удалось запустить установщик:\n{e}")
                 return
-            self.quit()
+            try:
+                self.quit()
+            finally:
+                os._exit(0)          # гарантированно завершаем процесс, чтобы установщик мог заменить файлы

@@ -172,12 +172,34 @@ def restart_app(extra_args=()):
 
 
 def run_installer(path, silent=False):
+    """silent=True: тихая установка. Отдельный скрипт ждёт выхода программы, ставит новую версию и сам её запускает."""
     if not silent:
         os.startfile(str(path))
         return
-    cmd = f'ping -n 3 127.0.0.1 >nul & "{path}" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS'
+    pid = os.getpid()
+    cur = str(Path(sys.executable)) if FROZEN else ""
+    script = f"""@echo off
+chcp 65001 >nul
+set LOG=%TEMP%\\subvoice_update.log
+echo update started %date% %time% > "%LOG%"
+for /L %%i in (1,1,30) do (
+  tasklist /FI "PID eq {pid}" 2>nul | find "{pid}" >nul || goto go
+  ping -n 2 127.0.0.1 >nul
+)
+taskkill /F /PID {pid} >nul 2>&1
+:go
+ping -n 3 127.0.0.1 >nul
+"{path}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /LOG="%TEMP%\\subvoice_setup.log"
+echo setup exit code %errorlevel% >> "%LOG%"
+set "EXE=%LOCALAPPDATA%\\Programs\\SubtitleVoice\\SubtitleVoice.exe"
+if not exist "%EXE%" set "EXE={cur}"
+echo starting %EXE% >> "%LOG%"
+start "" "%EXE%"
+"""
+    bat = temp_file(".bat")
+    Path(bat).write_text(script, encoding="utf-8")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-    subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, close_fds=True)
+    subprocess.Popen(["cmd", "/c", bat], creationflags=flags, close_fds=True)
 
 
 def temp_file(suffix):
