@@ -10,7 +10,7 @@ for code, v in LANGS.items():
     if a == "en":
         continue
     if not ((a, "en") in have and ("en", a) in have):
-        missing.append((code, v["name"], (a, "en") in have, ("en", a) in have))
+        missing.append((code, a, (a, "en") in have, ("en", a) in have))
 print("TOTAL packages:", len(have))
 print("LANGS WITHOUT FULL PAIR (to_en, from_en):")
 for m in missing:
