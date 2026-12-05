@@ -34,7 +34,7 @@ def apply(root):
     def button(name, base, light, dark):
         st.configure(name, background=base, foreground="white", bordercolor=dark, focuscolor=base,
                      lightcolor=light, darkcolor=dark, borderwidth=2, relief="raised",
-                     font=("Segoe UI", 11, "bold italic"), padding=(14, 8))
+                     font=("Segoe UI", 10, "bold italic"), padding=(10, 7))
         st.map(name, background=[("disabled", "#aab4c2"), ("pressed", dark), ("active", light)],
                foreground=[("disabled", "#eef2f7")])
 
@@ -44,7 +44,7 @@ def apply(root):
 
     st.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(4, 6, 4, 0))
     st.configure("TNotebook.Tab", background="#c4d6ee", foreground="#28375a", bordercolor="#96b4d7",
-                 padding=(16, 9), font=("Segoe UI", 11, "bold"))
+                 padding=(10, 8), font=("Segoe UI", 10, "bold"))
     st.map("TNotebook.Tab", background=[("selected", GOLD), ("active", "#e3eefb")],
            foreground=[("selected", "black")], bordercolor=[("selected", "#ebaa00")],
            expand=[("selected", (0, 3, 0, 0))])

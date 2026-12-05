@@ -31,10 +31,15 @@ jobs:
           path: |
             installer/SubtitleVoice_Setup.exe
             SubtitleVoice_portable.zip
+      - name: Read version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path config.py -Pattern 'VERSION = "([^"]+)"').Matches[0].Groups[1].Value
+          "APP_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
+          tag_name: v${{ env.APP_VERSION }}
           name: Latest build
           make_latest: true
           files: |

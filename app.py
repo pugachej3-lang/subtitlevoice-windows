@@ -91,7 +91,7 @@ class App(ExtrasMixin):
         root = self.root
         root.minsize(560, 420)
         sh = root.winfo_screenheight()
-        root.geometry(f"720x{max(480, min(800, sh - 100))}")
+        root.geometry(f"880x{max(480, min(800, sh - 100))}")
 
         # вся страница прокручивается ползунком справа
         outer = ttk.Frame(root)
@@ -135,7 +135,7 @@ class App(ExtrasMixin):
         self.status_var = tk.StringVar()
         tk.Label(info, textvariable=self.status_var, bg=theme.RED_BAR, fg="white", font=("Segoe UI", 12, "bold")).pack(anchor="w")
         self.hint_var = tk.StringVar()
-        tk.Label(info, textvariable=self.hint_var, bg=theme.RED_BAR, fg="#ffe9e9", wraplength=420, justify="left").pack(anchor="w")
+        tk.Label(info, textvariable=self.hint_var, bg=theme.RED_BAR, fg="#ffe9e9", wraplength=500, justify="left").pack(anchor="w")
         row = ttk.Frame(top)
         row.pack(fill="x")
         self.start_btn = ttk.Button(row, command=self.toggle, style="Green.TButton")
