@@ -163,11 +163,25 @@ def install_component():
 
 
 def install_ocr(codes):
-    """Ставит распознавание текста Windows для языков (нужны права администратора: Windows спросит подтверждение)."""
+    """Ставит распознавание текста Windows для языков (нужны права администратора: Windows спросит подтверждение).
+    Результат установки каждого языка пишется в журнал, чтобы показать настоящую причину ошибки."""
     caps = [LANGS[c]["cap"] for c in codes if LANGS[c]["cap"]]
     if not caps:
         return True, ""
-    script = "; ".join(f'Add-WindowsCapability -Online -Name "Language.OCR~~~{cap}~~~0.0.1.0" | Out-Null' for cap in caps)
+    logf = os.path.join(tempfile.gettempdir(), "subvoice_ocr.log")
+    try:
+        os.remove(logf)
+    except OSError:
+        pass
+    parts = ["$ErrorActionPreference='Continue'", f"$log='{logf}'"]
+    for cap in caps:
+        name = f"Language.OCR~~~{cap}~~~0.0.1.0"
+        parts.append(
+            f"try {{ $r = Add-WindowsCapability -Online -Name '{name}' -ErrorAction Stop; "
+            f"$s = (Get-WindowsCapability -Online -Name '{name}').State; "
+            f"Add-Content $log (\"{cap}: \" + $s + \" restart=\" + $r.RestartNeeded) }} "
+            f"catch {{ Add-Content $log (\"{cap}: ERROR \" + $_.Exception.Message) }}")
+    script = "; ".join(parts)
     enc = base64.b64encode(script.encode("utf-16-le")).decode()
     cmd = ("Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
            f"-ArgumentList '-NoProfile','-EncodedCommand','{enc}'")
@@ -179,7 +193,17 @@ def install_ocr(codes):
         return False, str(e)
     if p.returncode != 0:
         return False, "Установка распознавания отменена или не удалась. " + (p.stderr or "").strip()[-300:]
-    return True, ""
+    try:
+        with open(logf, "r", encoding="utf-8-sig", errors="replace") as f:
+            res = f.read().strip()
+    except OSError:
+        return False, "Установка распознавания не была подтверждена (окно запроса администратора закрыто или отклонено)."
+    errs = [ln for ln in res.splitlines() if "ERROR" in ln]
+    if errs:
+        return False, ("Windows не смогла установить распознавание текста:\n" + "\n".join(errs[:3]) +
+                       "\nПроверьте интернет и службу Центра обновления Windows, затем повторите.")
+    log("Распознавание текста Windows:\n" + res)
+    return True, res
 
 
 def _download(url, dest, progress):

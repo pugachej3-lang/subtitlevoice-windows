@@ -314,8 +314,8 @@ class ExtrasMixin:
                     self.reader.engine_fail.clear()
                     if any(not ocr_available(c) for c in need_ocr):
                         st["ok"] = False
-                        st["msg"] = ("Распознавание текста установлено, но Windows его ещё не показывает. "
-                                     "Перезапустите программу (или компьютер) и нажмите кнопку ещё раз.")
+                        st["msg"] = ("Распознавание текста установлено (Windows подтвердила), но заработает только после "
+                                     "ПЕРЕЗАГРУЗКИ КОМПЬЮТЕРА. Перезагрузите компьютер, запустите программу и нажмите кнопку ещё раз.")
             except Exception as e:
                 st["ok"], st["msg"] = False, str(e)
             st["done"] = True
