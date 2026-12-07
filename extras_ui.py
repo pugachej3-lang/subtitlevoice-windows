@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 import i18n
 import translate as tr
 import updater
-from capture import ocr_available
+from capture import ocr_available, ocr_native
 from voices import download_piper_voice, get_voice, piper_available
 from config import APP_TITLE, VERSION, log
 
@@ -147,7 +147,8 @@ class ExtrasMixin:
             comp = tr.component_installed()
             for c in sources:
                 ocr = ocr_available(c)
-                if not ocr:
+                native = ocr_native(c) if ocr else False
+                if not native and tr.LANGS[c]["cap"]:
                     missing_ocr.append(c)
                 if tr.same_language(c, tgt):
                     tmark = "перевод не нужен"
@@ -158,7 +159,8 @@ class ExtrasMixin:
                     if not ready:
                         missing_pairs.append(c)
                     tmark = "перевод ✓" if ready else "перевод ✗"
-                lines.append(f"{tr.LANGS[c]['name']}: распознавание {'✓' if ocr else '✗'}, {tmark}")
+                omark = "✓" if native else ("✓ (приближённо, по алфавиту)" if ocr else "✗")
+                lines.append(f"{tr.LANGS[c]['name']}: распознавание {omark}, {tmark}")
             head = "Компонент перевода: " + ("✓ установлен" if comp else "✗ не установлен (нужен для перевода)")
             text = head + "\n" + "\n".join(lines)
             self.ui_q.put(lambda: self._set_lang_status(text, missing_ocr, missing_pairs, sources, tgt))
@@ -270,7 +272,7 @@ class ExtrasMixin:
 
         def work():
             try:
-                need_ocr = [c for c in sources if tr.LANGS[c]["cap"] and not ocr_available(c)]
+                need_ocr = [c for c in sources if tr.LANGS[c]["cap"] and not ocr_native(c)]
                 need_pairs = [(c, tgt) for c in sources if not tr.same_language(c, tgt) and tr.pair_possible(c, tgt) and not tr.pair_ready(c, tgt)]
                 need_comp = bool(need_pairs) and not tr.component_installed()
                 voice_key = None
@@ -312,7 +314,7 @@ class ExtrasMixin:
                 if st["ok"] and need_ocr:
                     # Windows мог не подхватить язык без перезапуска программы
                     self.reader.engine_fail.clear()
-                    if any(not ocr_available(c) for c in need_ocr):
+                    if any(not ocr_native(c) for c in need_ocr):
                         st["ok"] = False
                         st["msg"] = ("Распознавание текста установлено (Windows подтвердила), но заработает только после "
                                      "ПЕРЕЗАГРУЗКИ КОМПЬЮТЕРА. Перезагрузите компьютер, запустите программу и нажмите кнопку ещё раз.")

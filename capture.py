@@ -162,8 +162,8 @@ def clean(text, cfg, lang):
     return text
 
 
-def make_engine(code):
-    """Движок распознавания Windows для языка или None, если язык не установлен."""
+def make_native_engine(code):
+    """Движок распознавания Windows именно для этого языка или None, если он не установлен."""
     info = LANGS.get(code)
     if not info or not info["ocr"]:
         return None
@@ -174,8 +174,28 @@ def make_engine(code):
         return None
 
 
+def make_engine(code):
+    """Движок для языка. Если пакет распознавания этого языка не установлен, берём установленный язык
+    с тем же алфавитом (латиница: английский и т.д.): текст читается, пусть и без части диакритики."""
+    e = make_native_engine(code)
+    if e is not None:
+        return e
+    want = _SCRIPT.get(code, "lat")
+    for c, info in LANGS.items():
+        if c != code and info["ocr"] and _SCRIPT.get(c, "lat") == want and not info.get("cjk_only"):
+            e2 = make_native_engine(c)
+            if e2 is not None:
+                log(f"Для языка «{LANGS[code]['name']}» нет своего распознавания: использую «{info['name']}» (тот же алфавит).")
+                return e2
+    return None
+
+
 def ocr_available(code):
     return make_engine(code) is not None
+
+
+def ocr_native(code):
+    return make_native_engine(code) is not None
 
 
 class PhraseMemory:

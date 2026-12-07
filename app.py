@@ -143,6 +143,7 @@ class App(ExtrasMixin):
         self.start_btn = ttk.Button(row, command=self.toggle, style="Green.TButton")
         self.start_btn.pack(side="left")
         ttk.Button(row, text="Выбрать область субтитров", command=self.pick_region, style="Orange.TButton").pack(side="left", padx=8)
+        ttk.Button(row, text="🖥 Весь экран", command=self.region_fullscreen, style="Blue.TButton").pack(side="left", padx=(0, 8))
         ttk.Button(row, text="📄 Читать документ…", command=self.open_doc_reader, style="Purple.TButton").pack(side="left")
         ttk.Button(row, text="✖ Закрыть программу полностью", command=self.close_all, style="Red.TButton").pack(side="right")
         self.region_var = tk.StringVar()
@@ -428,6 +429,8 @@ class App(ExtrasMixin):
         problem = None
         if self.cfg["translate_off"]:
             sources = [tgt]
+            log("ВНИМАНИЕ: включена галочка «Отключить перевод» (вкладка «Язык и перевод»): читается только текст на языке озвучки. "
+                "Чтобы читать и переводить тексты на других языках, снимите эту галочку.")
         if not any(ocr_available(c) for c in sources):
             problem = "В Windows не установлено распознавание текста для выбранных языков."
         elif (not self.cfg["translate_off"] and any(not tr.same_language(c, tgt) and tr.pair_possible(c, tgt) for c in sources)
@@ -526,6 +529,19 @@ class App(ExtrasMixin):
     def on_hotkey(self, _=None):
         self.cfg["hotkey"] = self.hotkey_combo.get()
         self.schedule_save()
+        self.update_ui_state()
+
+    def region_fullscreen(self):
+        """Читать любой текст на всём экране (видео, браузер, PDF и т.д.)."""
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            w, h = int(u.GetSystemMetrics(0)), int(u.GetSystemMetrics(1))
+        except Exception:
+            w, h = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        self.cfg["region"] = {"left": 0, "top": 0, "width": w, "height": h}
+        self.cfg.save()
+        log(f"Область: весь экран {w}×{h}")
         self.update_ui_state()
 
     def pick_region(self):
