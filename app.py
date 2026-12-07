@@ -892,14 +892,15 @@ def main():
 
     cfg = Config.load()
     if cfg["ui_lang"] not in [c for c, _ in i18n.UI_LANGS]:
-        cfg["ui_lang"] = i18n.ask_language()
-        cfg.save()
+        cfg["ui_lang"] = "ru" if uitest else i18n.ask_language()
+        if not uitest:
+            cfg.save()
     i18n.install(cfg["ui_lang"])
     # автозапуск вместе с Windows: включаем один раз сами, дальше поддерживаем актуальный путь запуска
-    if not cfg["autostart_done"]:
+    if not cfg["autostart_done"] and not uitest:
         cfg["autostart"], cfg["autostart_done"] = True, True
         cfg.save()
-    if cfg["autostart"]:
+    if cfg["autostart"] and not uitest:
         try:
             from install_helper import set_autostart
             set_autostart(True)
