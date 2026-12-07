@@ -46,7 +46,7 @@ class TessEngine:
             img.convert("L").save(path)
             psm = "3" if img.height > 900 else "6"
             cmd = [str(self.dir / "tesseract.exe"), path, "stdout", "-l", self.lang, "--tessdata-dir",
-                   str(self.dir / "tessdata"), "--psm", psm, "tsv"]
+                   str(self.dir / "tessdata"), "--psm", psm, "-c", "tessedit_create_tsv=1"]
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             r = subprocess.run(cmd, capture_output=True, creationflags=flags, timeout=25)
             out = r.stdout.decode("utf-8", errors="replace")
