@@ -137,10 +137,36 @@ class AreasMixin:
         for k, t in MODES:
             ttk.Radiobutton(mf, text=t, value=k, variable=self.area_mode_var,
                             command=lambda: self.set_mode(self.area_mode_var.get())).pack(anchor="w", padx=10, pady=2)
+        ff = ttk.LabelFrame(f, text="Размер шрифта субтитров (перевода на экране)")
+        ff.pack(fill="x", padx=8, pady=4)
+        sr = ttk.Frame(ff)
+        sr.pack(fill="x", padx=10, pady=4)
+        ttk.Label(sr, text="Размер шрифта", width=16).pack(side="left")
+        self.font_var = tk.DoubleVar(value=self.cfg["overlay_font_pct"])
+        ttk.Scale(sr, from_=50, to=250, variable=self.font_var, command=self._set_font).pack(side="left", fill="x", expand=True)
+        self.font_lbl = ttk.Label(sr, width=6, anchor="e", text=f"{int(self.cfg['overlay_font_pct'])}%")
+        self.font_lbl.pack(side="left")
+        fr = ttk.Frame(ff)
+        fr.pack(fill="x", padx=10, pady=(0, 8))
+        ttk.Button(fr, text="Меньше", command=lambda: self._bump_font(-10)).pack(side="left", padx=(0, 6))
+        ttk.Button(fr, text="Больше", command=lambda: self._bump_font(10)).pack(side="left", padx=(0, 6))
+        ttk.Button(fr, text="Как у оригинала (100%)", style="Blue.TButton", command=lambda: self._bump_font(0)).pack(side="left")
+        ttk.Label(ff, text="Применяется к следующей озвученной фразе. 100% = размер, как у оригинального текста.",
+                  wraplength=540, justify="left").pack(anchor="w", padx=10, pady=(0, 8))
         ttk.Label(f, justify="left", wraplength=560,
                   text="Режимы 2–7 переводят на язык из вкладки «Язык и перевод» и читают голосом из вкладки «Голос». "
                        "Если язык субтитров совпадает с языком озвучки, текст просто озвучивается. "
                        "Режим также меняется быстро в главном окне под надписью «Перевод включён».").pack(anchor="w", padx=10, pady=8)
+
+    def _set_font(self, v):
+        v = max(50, min(250, int(round(float(v) / 5.0) * 5)))
+        self.cfg["overlay_font_pct"] = v
+        self.font_var.set(v)
+        self.font_lbl.config(text=f"{v}%")
+        self.schedule_save()
+
+    def _bump_font(self, delta):
+        self._set_font(100 if delta == 0 else int(self.cfg["overlay_font_pct"]) + delta)
 
     def _on_area_list(self, _=None):
         sel = self.area_list.curselection()
