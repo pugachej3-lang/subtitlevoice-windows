@@ -6,7 +6,7 @@ import queue
 import time
 from pathlib import Path
 
-VERSION = "1.11.1"
+VERSION = "1.12.0"
 APP_NAME = "SubtitleVoice"
 APP_TITLE = "Озвучка субтитров"
 

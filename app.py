@@ -59,6 +59,7 @@ class App(ExtrasMixin, AreasMixin):
         self.reader = Reader(cfg, self.speaker)
         self.reader.start()
         self.indicator = Indicator(self.root)
+        self.setup_indicator()
         self.overlay = TranslationOverlay(self.root)
         self.reader.on_overlay = self._overlay_from_thread
         self.speaker.on_play = self._on_speech_play
@@ -878,6 +879,23 @@ def selftest():
     except Exception as e:
         ok = False
         lines.append(f"FAIL say_units: {e!r}")
+    try:
+        from indicator import Indicator
+        import tkinter as _tk
+        _r = _tk.Tk()
+        _i = Indicator(_r)
+        _i.modes = [("orig", "Оригинал", "1"), ("keep", "Перевод", "2")]
+        _i.get_state = lambda: ("Перевод включён → Русский", "keep", True)
+        _i.show("top-left")
+        _i.open_menu()
+        assert _i.popup is not None
+        _i.close_menu()
+        _i.destroy()
+        _r.destroy()
+        lines.append("OK indicator menu")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL indicator menu: {e!r}")
     lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
     try:
         Path(sys.executable).with_name("selftest.txt").write_text("\n".join(lines), encoding="utf-8")

@@ -9,6 +9,8 @@ from docreader import MODES
 
 MODE_KEYS = [k for k, _ in MODES]
 MODE_TEXT = dict(MODES)
+MODE_SHORT = {"orig": "1. оригинал", "keep": "2. перевод + оригинал", "replace": "3. перевод вместо оригинала",
+              "word": "4. по слову", "phrase": "5. по фразам", "sent": "6. по предложениям", "all": "7. весь текст"}
 
 
 class AreasMixin:
@@ -188,6 +190,12 @@ class AreasMixin:
             self.hdr_area.configure(values=names)
             self.hdr_area.current(idx)
             self.hdr_mode.current(MODE_KEYS.index(self.cfg["sub_mode"]))
+
+    def setup_indicator(self):
+        ind = self.indicator
+        ind.modes = [(k, t, MODE_SHORT[k]) for k, t in MODES]
+        ind.get_state = lambda: (self.translation_status_text(), self.cfg["sub_mode"], not self.cfg["translate_off"])
+        ind.on_pick = self.set_mode
 
     def translation_status_text(self):
         cfg = self.cfg
