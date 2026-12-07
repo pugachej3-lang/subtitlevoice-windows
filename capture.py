@@ -20,6 +20,7 @@ from winrt.windows.graphics.imaging import (
 from winrt.windows.media.ocr import OcrEngine
 from winrt.windows.storage.streams import DataWriter
 
+import tessocr
 from config import log
 from translate import CJK, LANGS, OCR_LANGS, detect, same_language
 from translate import translate as translate_text
@@ -79,6 +80,10 @@ def preprocess(img, cfg):
         img = img.resize((img.width * scale, img.height * scale), Image.LANCZOS)
     thr = int(cfg["threshold"])
     ink = 1.0
+    if thr > 0:
+        hist = img.histogram()
+        if sum(hist[thr + 1:]) > 0.35 * img.width * img.height:
+            thr = 0           # светлый фон (страница PDF, браузер): не бинаризуем по яркости, а выравниваем контраст
     if thr > 0:
         # светлый текст -> чёрный на белом фоне
         img = img.point(lambda p: 0 if p > thr else 255)
@@ -151,6 +156,8 @@ CJK_SPACE_RE = re.compile(rf"(?<=[{_CJK_CH}]) +(?=[{_CJK_CH}])")
 
 
 def clean(text, cfg, lang):
+    text = re.sub(r"\s*[•●▪■◦·►▶]\s*", ". ", text)
+    text = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", text)           # перенос слова по слогам на конце строки
     text = text.replace("\n", " ").replace("\r", " ")
     text = re.sub(r"[|_~^<>\\\[\]{}]", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
@@ -180,6 +187,8 @@ def make_engine(code):
     e = make_native_engine(code)
     if e is not None:
         return e
+    if tessocr.available(code):
+        return tessocr.TessEngine(code)
     want = _SCRIPT.get(code, "lat")
     for c, info in LANGS.items():
         if c != code and info["ocr"] and _SCRIPT.get(c, "lat") == want and not info.get("cjk_only"):
@@ -195,7 +204,14 @@ def ocr_available(code):
 
 
 def ocr_native(code):
-    return make_native_engine(code) is not None
+    """Есть ли «настоящее» распознавание этого языка (Windows или встроенное)."""
+    return make_native_engine(code) is not None or tessocr.available(code)
+
+
+def ocr_kind(code):
+    if make_native_engine(code) is not None:
+        return "windows"
+    return "builtin" if tessocr.available(code) else ("alike" if make_engine(code) is not None else None)
 
 
 class PhraseMemory:
@@ -315,7 +331,11 @@ class Reader(threading.Thread):
         return avail
 
     def read(self, proc, code):
-        text, bbox = self.loop.run_until_complete(recognize(self.engines[code], proc))
+        eng = self.engines[code]
+        if isinstance(eng, tessocr.TessEngine):
+            text, bbox = eng.recognize(proc)
+        else:
+            text, bbox = self.loop.run_until_complete(recognize(eng, proc))
         return clean(text, self.cfg, code), bbox
 
     def pick_language(self, proc, ink, avail, cur):
@@ -357,8 +377,12 @@ class Reader(threading.Thread):
             return cur, text, bbox
         self.switch_to, self.switch_n = None, 0
         poor = len(text) < min_chars or script_ratio(text, cur) < 0.6
+        if not poor and len(text) >= 25 and guess != cur:
+            g2, p2 = detect(text)                          # не опознаётся как текущий язык: возможно, читаем не тем движком
+            if g2 != cur or p2 < 0.8:
+                poor = True
         self.probe_n += 1
-        if poor and self.probe_n % 4 == 0:           # раз в 4 кадра пробуем остальные языки
+        if poor and self.probe_n % 2 == 0:           # раз в 4 кадра пробуем остальные языки
             for c in avail:
                 if c == cur:
                     continue
@@ -404,6 +428,20 @@ class Reader(threading.Thread):
                 cb(rect, text)
             except Exception as e:
                 log(f"Плашка: {e}")
+
+    def _prect(self, bbox, plate):
+        """Прямоугольник плашки: поверх оригинала или (режим «оригинал оставить») рядом с ним."""
+        r = self._rect(bbox)
+        if plate != "below":
+            return r
+        l, t, w, h = r
+        try:
+            sh = int(ctypes.windll.user32.GetSystemMetrics(1))
+        except Exception:
+            sh = 10 ** 6
+        if t + 2 * h + 4 <= sh:
+            return l, t + h + 4, w, h
+        return l, max(0, t - h - 4), w, h
 
     def _rect(self, bbox):
         """Прямоугольник на экране (left, top, w, h), закрывающий оригинальный текст."""
@@ -520,12 +558,22 @@ class Reader(threading.Thread):
                         continue
                     empty = 0
 
-                    use_overlay = bool(self.cfg["overlay"]) and mode == "replace" and not same and self.on_overlay is not None and bbox
+                    if off or not self.cfg["overlay"] or self.on_overlay is None or not bbox:
+                        plate = None
+                    elif same:
+                        plate = "orig" if self.cfg["overlay_highlight"] else None    # язык совпал: плашка с тем же текстом ради подсветки
+                    elif mode == "replace":
+                        plate = "tr"                                                # перевод поверх оригинала
+                    elif mode == "keep":
+                        plate = "below"                                             # перевод рядом, оригинал остаётся
+                    else:
+                        plate = None
+                    use_overlay = plate is not None
                     if use_overlay:
-                        rect = self._rect(bbox)
+                        rect = self._prect(bbox, plate)
                         if not shown_src or ratio(text, shown_src) < same_ratio:
                             _, cached = self.memory.lookup(text, same_ratio)
-                            shown_src, shown_tr = text, cached or "…"
+                            shown_src, shown_tr = text, (text if plate == "orig" else (cached or "…"))
                             self._overlay(rect, shown_tr)
                             overlay_on, last_rect = True, rect
                         elif last_rect is None or max(abs(a - b) for a, b in zip(rect, last_rect)) > 6:
@@ -571,8 +619,8 @@ class Reader(threading.Thread):
                                     if ext is not None:
                                         tr_full = translate_text(text, lang, tgt) or tr_part
                                     shown_tr = tr_full
-                                    self._overlay(self._rect(bbox), tr_full)
-                                    overlay_on, last_rect = True, self._rect(bbox)
+                                    self._overlay(self._prect(bbox, plate), tr_full)
+                                    overlay_on, last_rect = True, self._prect(bbox, plate)
                             log("» " + say_src + ("\n→ " + out if not same else ""))
                             self.memory.add(text, tr_full, self.cfg["dedupe_memory"])
                             if not same and mode in ("word", "phrase", "sent", "all"):

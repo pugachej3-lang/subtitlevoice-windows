@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 import i18n
 import translate as tr
 import updater
-from capture import ocr_available, ocr_native
+from capture import ocr_available, ocr_kind, ocr_native
 from voices import download_piper_voice, get_voice, piper_available
 from config import APP_TITLE, VERSION, log
 
@@ -145,8 +145,9 @@ class ExtrasMixin:
             lines, missing_ocr, missing_pairs = [], [], []
             comp = tr.component_installed()
             for c in sources:
-                ocr = ocr_available(c)
-                native = ocr_native(c) if ocr else False
+                kind = ocr_kind(c)
+                ocr = kind is not None
+                native = kind in ("windows", "builtin")
                 if not native and tr.LANGS[c]["cap"]:
                     missing_ocr.append(c)
                 if tr.same_language(c, tgt):
@@ -158,7 +159,7 @@ class ExtrasMixin:
                     if not ready:
                         missing_pairs.append(c)
                     tmark = "перевод ✓" if ready else "перевод ✗"
-                omark = "✓" if native else ("✓ (приближённо, по алфавиту)" if ocr else "✗")
+                omark = ("✓ (встроенное)" if kind == "builtin" else "✓") if native else ("✓ (приближённо, по алфавиту)" if ocr else "✗")
                 lines.append(f"{tr.LANGS[c]['name']}: распознавание {omark}, {tmark}")
             head = "Компонент перевода: " + ("✓ установлен" if comp else "✗ не установлен (нужен для перевода)")
             text = head + "\n" + "\n".join(lines)

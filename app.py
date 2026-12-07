@@ -348,7 +348,10 @@ class App(ExtrasMixin, AreasMixin):
         if rect is None or not reg:
             self.ui_q.put(self.overlay.hide)
             return
-        region = (reg["left"], reg["top"], reg["width"], reg["height"])
+        rl, rt, rw, rh = rect
+        gl, gt = min(reg["left"], rl), min(reg["top"], rt)
+        gr, gb = max(reg["left"] + reg["width"], rl + rw), max(reg["top"] + reg["height"], rt + rh)
+        region = (gl, gt, gr - gl, gb - gt)          # область + плашка (режим «перевод рядом» выходит за область)
         pad = int(self.cfg["overlay_pad"])
 
         def show():
@@ -903,6 +906,19 @@ def selftest():
     except Exception as e:
         ok = False
         lines.append(f"FAIL restart script: {e!r}")
+    try:
+        import tessocr
+        from PIL import Image, ImageDraw, ImageFont
+        assert tessocr.available("es"), "tesseract spa not bundled"
+        im = Image.new("RGB", (900, 120), "white")
+        ImageDraw.Draw(im).text((20, 30), "Operador de plataformas elevadoras móvil", fill="black",
+                                font=ImageFont.truetype("arial.ttf", 44))
+        txt, bb = tessocr.TessEngine("es").recognize(im)
+        assert "plataformas" in txt.lower() and bb, repr(txt)
+        lines.append("OK tesseract spa: " + txt)
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL tesseract: {e!r}")
     lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
     try:
         Path(sys.executable).with_name("selftest.txt").write_text("\n".join(lines), encoding="utf-8")

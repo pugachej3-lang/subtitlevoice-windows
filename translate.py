@@ -1,5 +1,6 @@
 """Каталог языков, определение языка и офлайн-перевод (Argos Translate) между любыми языками."""
 import base64
+import re
 import importlib.util
 import os
 import subprocess
@@ -336,8 +337,28 @@ def translate(text, src, dst):
         with _lock:
             _routes[key] = route
     try:
-        out = route.translate(text)
+        outs = [route.translate(ch) for ch in _chunks(text)]
     except Exception as e:
         log(f"Ошибка перевода: {e}")
         return None
-    return (out or "").strip() or None
+    return " ".join(o.strip() for o in outs if o and o.strip()) or None
+
+
+def _chunks(text, limit=220):
+    """Делит длинный текст на предложения: перевод коротких кусков точнее, чем целой страницы."""
+    parts = [p for p in re.split(r"(?<=[.!?…;:])\s+", text.strip()) if p]
+    out, cur = [], ""
+    for p in parts:
+        while len(p) > limit * 1.5:                       # очень длинное «предложение» без знаков - режем по словам
+            cut = p.rfind(" ", 0, limit)
+            cut = cut if cut > 40 else limit
+            out.append(p[:cut].strip())
+            p = p[cut:].strip()
+        if cur and len(cur) + len(p) + 1 > limit:
+            out.append(cur)
+            cur = p
+        else:
+            cur = (cur + " " + p).strip()
+    if cur:
+        out.append(cur)
+    return out or [text]

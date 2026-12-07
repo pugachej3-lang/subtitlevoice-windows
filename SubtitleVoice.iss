@@ -4,7 +4,7 @@
 
 [Setup]
 AppName=Озвучка субтитров
-AppVersion=1.12.2
+AppVersion=1.13.0
 AppId={{6F2C1A4E-5B7D-4E0A-9C31-A1B2C3D4E5F6}
 DefaultDirName={localappdata}\Programs\SubtitleVoice
 DefaultGroupName=Озвучка субтитров
