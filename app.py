@@ -919,6 +919,16 @@ def selftest():
     except Exception as e:
         ok = False
         lines.append(f"FAIL tesseract: {e!r}")
+    try:
+        assert tr._fix_caps("FORMACIÓN ACADEMICA") == "Formación academica"
+        assert tr._fix_caps("Hola Mundo") == "Hola Mundo"
+        assert tr._dedupe("a " + "ИНД " * 30 + "b") == "a ИНД b", tr._dedupe("a " + "ИНД " * 30 + "b")
+        assert tr._dedupe("x y x y x y x y z") == "x y z"
+        assert tr._dedupe("да да нет") == "да да нет"
+        lines.append("OK translate guards")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL translate guards: {e!r}")
     lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
     try:
         Path(sys.executable).with_name("selftest.txt").write_text("\n".join(lines), encoding="utf-8")

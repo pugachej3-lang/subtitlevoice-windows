@@ -156,7 +156,7 @@ CJK_SPACE_RE = re.compile(rf"(?<=[{_CJK_CH}]) +(?=[{_CJK_CH}])")
 
 
 def clean(text, cfg, lang):
-    text = re.sub(r"\s*[•●▪■◦·►▶]\s*", ". ", text)
+    text = re.sub(r"\s*[•●▪■◦·►▶→➔➜➤⇒]\s*", ". ", text)
     text = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", text)           # перенос слова по слогам на конце строки
     text = text.replace("\n", " ").replace("\r", " ")
     text = re.sub(r"[|_~^<>\\\[\]{}]", " ", text)

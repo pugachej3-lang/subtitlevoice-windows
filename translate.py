@@ -337,11 +337,55 @@ def translate(text, src, dst):
         with _lock:
             _routes[key] = route
     try:
-        outs = [route.translate(ch) for ch in _chunks(text)]
+        outs = [_safe_translate(route, ch) for ch in _chunks(text)]
     except Exception as e:
         log(f"Ошибка перевода: {e}")
         return None
     return " ".join(o.strip() for o in outs if o and o.strip()) or None
+
+
+def _fix_caps(s):
+    """ЗАГОЛОВКИ КАПСЛОКОМ модель переводит плохо (повторяет слова): переводим их обычным регистром."""
+    letters = [c for c in s if c.isalpha()]
+    if len(letters) >= 4 and sum(1 for c in letters if c.isupper()) / len(letters) > 0.7:
+        s = s.lower()
+        return s[:1].upper() + s[1:]
+    return s
+
+
+def _dedupe(s):
+    """Схлопывает зацикливание модели: одно и то же слово или группа слов подряд больше двух раз."""
+    words = s.split()
+    for n in (1, 2, 3):
+        out, i = [], 0
+        while i < len(words):
+            out.extend(words[i:i + n])
+            j = i + n
+            while words[j:j + n] == words[i:i + n] and len(words[i:i + n]) == n:
+                j += n
+            reps = (j - i) // n
+            if reps > 2:
+                i = j
+            else:
+                i += n
+                if reps == 2:
+                    out.extend(words[i:i + n])
+                    i += n
+        words = out
+    return " ".join(words)
+
+
+def _safe_translate(route, chunk):
+    src = _fix_caps(chunk)
+    if not any(c.isalpha() for c in src):
+        return src
+    out = route.translate(src) or ""
+    if len(out) > 2.5 * len(src) + 30:                       # явное зацикливание: пробуем ещё раз с нижним регистром
+        out = route.translate(src.lower()) or out
+    out = _dedupe(out)
+    if len(out) > 2.5 * len(src) + 30:
+        out = out[:int(2.5 * len(src)) + 30].rsplit(" ", 1)[0]
+    return out
 
 
 def _chunks(text, limit=220):
