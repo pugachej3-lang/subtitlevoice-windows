@@ -914,7 +914,7 @@ def selftest():
         ImageDraw.Draw(im).text((20, 30), "Operador de plataformas elevadoras móvil", fill="black",
                                 font=ImageFont.truetype("arial.ttf", 44))
         txt, bb = tessocr.TessEngine("es").recognize(im)
-        assert "plataformas" in txt.lower() and bb, repr(txt)
+        assert "plataformas" in txt.lower() and bb, repr((txt, tessocr.LAST))
         lines.append("OK tesseract spa: " + txt)
     except Exception as e:
         ok = False

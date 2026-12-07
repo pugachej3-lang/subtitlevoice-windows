@@ -11,6 +11,7 @@ from pathlib import Path
 TESS = {"en": "eng", "es": "spa", "ru": "rus", "uk": "ukr", "de": "deu", "fr": "fra", "it": "ita", "pt": "por",
         "pl": "pol", "nl": "nld", "tr": "tur", "cs": "ces", "ca": "cat", "ro": "ron", "sv": "swe", "fi": "fin",
         "hu": "hun", "bg": "bul", "el": "ell", "hr": "hrv"}
+LAST = {"rc": None, "err": "", "out": ""}
 MIN_CONF = 35          # слова с меньшей уверенностью считаем мусором
 
 
@@ -49,6 +50,7 @@ class TessEngine:
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             r = subprocess.run(cmd, capture_output=True, creationflags=flags, timeout=25)
             out = r.stdout.decode("utf-8", errors="replace")
+            LAST.update(rc=r.returncode, err=r.stderr.decode("utf-8", errors="replace")[:300], out=out[:300])
         finally:
             try:
                 os.unlink(path)
