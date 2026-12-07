@@ -848,16 +848,39 @@ def selftest():
     os._exit(0 if ok else 1)
 
 
+def uitest_finish(ok, text):
+    """Проверка запуска окна (для сборки): пишет результат рядом с программой и завершает процесс."""
+    try:
+        Path(sys.executable).with_name("uitest.txt").write_text(("UITEST PASSED" if ok else "UITEST FAILED") + "\n" + text, encoding="utf-8")
+    except Exception:
+        pass
+    os._exit(0 if ok else 1)
+
+
+def show_update_failure():
+    """Если прошлое обновление не удалось, сообщаем причину и ссылку на установщик."""
+    f = DATA_DIR / "update_failed.txt"
+    try:
+        if f.exists():
+            code = f.read_text(encoding="utf-8", errors="replace").strip()
+            f.unlink()
+            messagebox.showwarning(APP_TITLE, f"Обновление не удалось (код {code}). Программа осталась прежней версии.\n\n"
+                "Скачайте установщик и запустите его:\nhttps://github.com/pugachej3-lang/subtitlevoice-windows/releases/latest/download/SubtitleVoice_Setup.exe")
+    except Exception:
+        pass
+
+
 def main():
     if "--selftest" in sys.argv:
         selftest()
+    uitest = "--uitest" in sys.argv
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)  # координаты в реальных пикселях
     except Exception:
         pass
 
     # только одна копия программы
-    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "SubtitleVoice_single_instance")
+    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "SubtitleVoice_single_instance" + ("_ui" if uitest else ""))
     if ctypes.windll.kernel32.GetLastError() == 183:
         root = tk.Tk()
         root.withdraw()
@@ -882,8 +905,18 @@ def main():
             set_autostart(True)
         except Exception as e:
             log(f"Не удалось включить автозапуск: {e}")
+    if uitest:
+        def fail(t, v, tb):
+            uitest_finish(False, "".join(traceback.format_exception(t, v, tb)))
+        sys.excepthook = fail
+        threading.excepthook = lambda a: fail(a.exc_type, a.exc_value, a.exc_traceback)
     app = App(cfg, minimized="--minimized" in sys.argv, autostart="--start" in sys.argv)
-    app.root.report_callback_exception = handle_crash
+    if uitest:
+        app.root.report_callback_exception = fail
+        app.root.after(3000, lambda: uitest_finish(True, "window created and ran 3 seconds"))
+    else:
+        app.root.report_callback_exception = handle_crash
+        app.root.after(1500, show_update_failure)
     app.run()
     del mutex
 

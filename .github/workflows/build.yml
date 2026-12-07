@@ -23,6 +23,14 @@ jobs:
           if (Test-Path "dist\SubtitleVoice\selftest.txt") { Get-Content "dist\SubtitleVoice\selftest.txt" }
           if ($p.ExitCode -ne 0) { throw "selftest failed" }
           Remove-Item "dist\SubtitleVoice\selftest.txt" -ErrorAction SilentlyContinue
+      - name: UI test (window must start and run)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\SubtitleVoice\SubtitleVoice.exe" -ArgumentList "--uitest" -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "uitest timeout: window did not start" }
+          if (Test-Path "dist\SubtitleVoice\uitest.txt") { Get-Content "dist\SubtitleVoice\uitest.txt" } else { throw "uitest: no result file" }
+          if ($p.ExitCode -ne 0) { throw "uitest failed" }
+          Remove-Item "dist\SubtitleVoice\uitest.txt" -ErrorAction SilentlyContinue
       - name: Report which translation language packs exist (info)
         shell: cmd
         continue-on-error: true

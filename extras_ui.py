@@ -465,7 +465,7 @@ class ExtrasMixin:
         def work():
             try:
                 tmp = updater.temp_file(".exe" if info["kind"] == "installer" else ".zip")
-                updater.download(info["url"], tmp, lambda p: prog.__setitem__("p", p))
+                updater.download(info["url"], tmp, lambda p: prog.__setitem__("p", p), info.get("size", 0))
                 if info["kind"] == "installer":
                     self.ui_q.put(lambda: self._run_installer(tmp, silent))
                     return

@@ -65,12 +65,13 @@ def check_latest(repo):
 
     tag = data.get("tag_name") or ""
     assets = data.get("assets") or []
-    kind, link, stamp = "zip", None, 0.0
+    kind, link, stamp, size = "zip", None, 0.0, 0
     if FROZEN:
         for a in assets:
             n = (a.get("name") or "").lower()
             if n.endswith(".exe") and "setup" in n:
                 kind, link = "installer", a.get("browser_download_url")
+                size = int(a.get("size") or 0)
                 stamp = _iso_to_ts(a.get("updated_at") or "")
                 break
     else:
@@ -91,12 +92,13 @@ def check_latest(repo):
         "newer": newer,
         "url": link,
         "kind": kind,
+        "size": size,
         "notes": (data.get("body") or "").strip(),
         "page": data.get("html_url") or "",
     }
 
 
-def download(url, dest, progress=None):
+def download(url, dest, progress=None, expected=0):
     req = urllib.request.Request(url, headers={"User-Agent": HEADERS["User-Agent"]})
     with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
@@ -109,6 +111,14 @@ def download(url, dest, progress=None):
             done += len(chunk)
             if progress and total:
                 progress(int(done * 100 / total))
+    got = os.path.getsize(dest)
+    need = expected or total
+    if need and got != need:
+        raise RuntimeError(f"Файл скачался не полностью ({got} из {need} байт). Проверьте интернет и повторите.")
+    if str(dest).lower().endswith(".exe"):
+        with open(dest, "rb") as f:
+            if f.read(2) != b"MZ":
+                raise RuntimeError("Скачанный файл не является установщиком.")
 
 
 def apply_zip(zip_path):
@@ -177,17 +187,21 @@ def run_installer(path, silent=False):
     if not silent:
         os.startfile(str(path))
         return
-    pid = os.getpid()
     cur = str(Path(sys.executable)) if FROZEN else ""
+    marker = os.path.join(os.environ.get("APPDATA", tempfile.gettempdir()), "SubtitleVoice", "update_failed.txt")
     script = f"""@echo off
 chcp 65001 >nul
 set LOG=%TEMP%\\subvoice_update.log
 echo update started %date% %time% > "%LOG%"
-ping -n 5 127.0.0.1 >nul
-taskkill /F /PID {pid} >nul 2>&1
 ping -n 3 127.0.0.1 >nul
 "{path}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /LOG="%TEMP%\\subvoice_setup.log"
-echo setup exit code %errorlevel% >> "%LOG%"
+set RC=%errorlevel%
+echo setup exit code %RC% >> "%LOG%"
+if not "%RC%"=="0" (
+  echo %RC%> "{marker}"
+  if exist "{cur}" start "" "{cur}"
+  exit /b 1
+)
 set "EXE=%LOCALAPPDATA%\\Programs\\SubtitleVoice\\SubtitleVoice.exe"
 if not exist "%EXE%" set "EXE={cur}"
 echo starting %EXE% >> "%LOG%"
