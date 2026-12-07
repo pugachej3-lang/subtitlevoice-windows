@@ -13,7 +13,19 @@ MODE_SHORT = {"orig": "1. оригинал", "keep": "2. перевод + ори
               "word": "4. по слову", "phrase": "5. по фразам", "sent": "6. по предложениям", "all": "7. весь текст"}
 
 
+LAG_TEXT = {"ask": "Предлагать выбор на экране (ускорить речь или поставить видео на паузу)",
+            "faster": "Ускорять речь автоматически (если не помогло — пауза видео)",
+            "pause": "Ставить видео на паузу автоматически, пока озвучка не дочитает",
+            "none": "Ничего не делать"}
+
+
 class AreasMixin:
+    def _set_lag_action(self):
+        for k, v in LAG_TEXT.items():
+            if v == self.lag_var.get():
+                self.cfg["lag_action"] = k
+        self.schedule_save()
+
     # ---- данные ----
     def init_areas(self):
         cfg = self.cfg
@@ -155,6 +167,12 @@ class AreasMixin:
         ttk.Button(fr, text="Как у оригинала (100%)", style="Blue.TButton", command=lambda: self._bump_font(0)).pack(side="left")
         ttk.Label(ff, text="Применяется к следующей озвученной фразе. 100% = размер, как у оригинального текста.",
                   wraplength=540, justify="left").pack(anchor="w", padx=10, pady=(0, 8))
+        lagf = ttk.LabelFrame(f, text="Если озвучка не успевает за субтитрами")
+        lagf.pack(fill="x", padx=8, pady=4)
+        self.lag_var = tk.StringVar(value=LAG_TEXT[self.cfg["lag_action"]] if self.cfg["lag_action"] in LAG_TEXT else LAG_TEXT["ask"])
+        cb = ttk.Combobox(lagf, state="readonly", width=62, textvariable=self.lag_var, values=list(LAG_TEXT.values()))
+        cb.pack(anchor="w", padx=10, pady=8)
+        cb.bind("<<ComboboxSelected>>", lambda e: self._set_lag_action())
         ttk.Label(f, justify="left", wraplength=560,
                   text="Режимы 2–7 переводят на язык из вкладки «Язык и перевод» и читают голосом из вкладки «Голос». "
                        "Если язык субтитров совпадает с языком озвучки, текст просто озвучивается. "

@@ -148,6 +148,14 @@ class Speaker:
                         break
         self.text_q.put((self.epoch, text, lang, tag, translate))
 
+    def backlog(self):
+        """Сколько фраз ждёт озвучки (очередь + играющая сейчас)."""
+        try:
+            playing = 1 if pygame.mixer.music.get_busy() else 0
+        except Exception:
+            playing = 0
+        return self.text_q.qsize() + self.audio_q.qsize() + playing
+
     def pause(self):
         self.paused = True
         try:

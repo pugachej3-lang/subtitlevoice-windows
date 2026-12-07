@@ -95,6 +95,34 @@ class Indicator:
         self.win.deiconify()
         self.win.attributes("-topmost", True)
 
+    # ---- предложение «озвучка не успевает» ----
+    def show_offer(self, text, actions):
+        if self.win is None:
+            return
+        self.hide_offer(resize=False)
+        f = tk.Frame(self.win, bg="#4a2a14")
+        f.pack(fill="x", padx=6, pady=(0, 4))
+        tk.Label(f, text=text, fg="#ffb35a", bg="#4a2a14", font=("Segoe UI", 9, "bold"), anchor="w",
+                 wraplength=self.SIZE_W - 40, justify="left").pack(fill="x", padx=4, pady=(2, 2))
+        for label, cb in actions:
+            b = tk.Label(f, text=label, fg=self.GOLD, bg="#7a3f1a", font=("Segoe UI", 9, "bold"), anchor="w",
+                         cursor="hand2", padx=6, pady=3)
+            b.pack(fill="x", padx=4, pady=1)
+            b.bind("<Button-1>", lambda e, cb=cb: cb())
+        self.offer = f
+        self._geometry()
+
+    def hide_offer(self, resize=True):
+        f = getattr(self, "offer", None)
+        if f is not None:
+            try:
+                f.destroy()
+            except Exception:
+                pass
+            self.offer = None
+            if resize and self.win is not None:
+                self._geometry()
+
     # ---- меню режимов ----
     def toggle_menu(self):
         if self.popup is not None:
@@ -153,6 +181,7 @@ class Indicator:
 
     def hide(self):
         self.close_menu()
+        self.hide_offer(resize=False)
         if self.win is not None:
             self.win.withdraw()
 

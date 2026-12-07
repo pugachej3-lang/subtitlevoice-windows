@@ -86,6 +86,8 @@ class App(ExtrasMixin, AreasMixin):
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
         self.root.after(40, self.poll_hotkey)
         self.root.after(200, self.poll_logs)
+        self.lag = {"since": None, "cool": 0.0, "paused": False, "paused_at": 0.0, "drained": None}
+        self.root.after(1000, self._lag_tick)
         self.root.after(1200, self.first_run_checks)
         if minimized:
             self.root.after(100, self.root.iconify)
@@ -396,6 +398,93 @@ class App(ExtrasMixin, AreasMixin):
     def forget_phrases(self):
         self.reader.memory.clear()
         log("Список озвученных фраз очищен.")
+
+    # ---- озвучка не успевает за субтитрами ----
+    LAG_N, LAG_SECONDS = 3, 2.5
+
+    def _lag_tick(self):
+        try:
+            self._lag_check()
+        except Exception as e:
+            log(f"Контроль отставания озвучки: {e}")
+        self.root.after(500, self._lag_tick)
+
+    def _media_key(self):
+        import ctypes
+        u = ctypes.windll.user32
+        u.keybd_event(0xB3, 0, 0, 0)          # VK_MEDIA_PLAY_PAUSE: ставит на паузу/продолжает видео в браузере и плеерах
+        u.keybd_event(0xB3, 0, 2, 0)
+
+    def _lag_check(self):
+        st, now = self.lag, time.time()
+        bl = self.speaker.backlog() if self.reading else 0
+        if st["paused"]:
+            st["drained"] = (st["drained"] or now) if bl == 0 else None
+            if (st["drained"] and now - st["drained"] >= 1.5) or now - st["paused_at"] > 90 or not self.reading:
+                self._resume_video()
+            return
+        if bl >= self.LAG_N:
+            st["since"] = st["since"] or now
+            if now - st["since"] >= self.LAG_SECONDS and now > st["cool"]:
+                st["since"] = None
+                self._on_lag()
+        else:
+            st["since"] = None
+            if bl <= 1 and getattr(self.indicator, "offer", None) is not None:
+                self.indicator.hide_offer()
+
+    def _on_lag(self):
+        act = self.cfg["lag_action"]
+        st = self.lag
+        if act == "none":
+            return
+        if act == "ask" and not (self.cfg["indicator"] and self.indicator.win is not None):
+            act = "faster"                                   # значка нет - предложить негде, действуем сами
+        log("Озвучка не успевает за субтитрами.")
+        if act == "faster":
+            if int(self.cfg["speed_percent"]) < 100:
+                self._faster(15)
+                st["cool"] = time.time() + 8
+            else:
+                self._pause_video()
+        elif act == "pause":
+            self._pause_video()
+        else:
+            self.indicator.show_offer("Озвучка не успевает за субтитрами", [
+                ("⏩  Ускорить речь (+25%)", lambda: (self._faster(25), self.indicator.hide_offer())),
+                ("⏸  Поставить видео на паузу, пока дочитаю", lambda: (self.indicator.hide_offer(), self._pause_video())),
+                ("✖  Не предлагать минуту", lambda: self.indicator.hide_offer())])
+            st["cool"] = time.time() + 45
+
+    def _faster(self, step):
+        v = min(100, int(self.cfg["speed_percent"]) + step)
+        self.cfg["speed_percent"] = v
+        self.schedule_save()
+        log(f"Скорость речи увеличена до +{v}%")
+
+    def _pause_video(self):
+        st = self.lag
+        try:
+            self._media_key()
+        except Exception as e:
+            log(f"Не удалось поставить видео на паузу: {e}")
+            return
+        st.update(paused=True, paused_at=time.time(), drained=None, since=None)
+        log("Видео поставлено на паузу: дочитываю озвучку.")
+        self.indicator.show_offer("⏸ Видео на паузе, дочитываю озвучку…", [
+            ("▶  Продолжить видео сейчас", self._resume_video)])
+
+    def _resume_video(self):
+        st = self.lag
+        if not st["paused"]:
+            return
+        st.update(paused=False, drained=None, cool=time.time() + 10)
+        try:
+            self._media_key()
+        except Exception as e:
+            log(f"Не удалось продолжить видео: {e}")
+        self.indicator.hide_offer()
+        log("Видео продолжено.")
 
     def refresh_indicator(self):
         if not self.reading:
@@ -890,6 +979,8 @@ def selftest():
         _i.modes = [("orig", "Оригинал", "1"), ("keep", "Перевод", "2")]
         _i.get_state = lambda: ("Перевод включён → Русский", "keep", True)
         _i.show("top-left")
+        _i.show_offer("test", [("a", lambda: None)])
+        _i.hide_offer()
         _i.open_menu()
         assert _i.popup is not None
         _i.close_menu()
