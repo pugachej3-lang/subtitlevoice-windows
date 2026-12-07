@@ -377,6 +377,25 @@ class Reader(threading.Thread):
         rem = new[m.b + m.size:].strip(" ,.-—")
         return rem if len(rem) >= int(self.cfg["min_chars"]) else None
 
+    def _say_units(self, src, full_tr, lang, tgt, mode):
+        """Режимы «оригинал, затем перевод»: по слову, по фразам, по предложениям или весь текст."""
+        if mode == "all":
+            units = [src]
+        elif mode == "sent":
+            units = [u for u in re.split(r"(?<=[.!?…])\s+", src) if u.strip()]
+        elif mode == "phrase":
+            from docreader import split_phrases
+            units = [src[a:b] for a, b in split_phrases(src, 0)]
+        else:
+            units = re.findall(r"\w+(?:['’\-]\w+)*", src, re.U)
+            if len(units) > 40:                       # слишком длинный текст: читаем по предложениям
+                units = [u for u in re.split(r"(?<=[.!?…])\s+", src) if u.strip()]
+        for u in units:
+            t = full_tr if mode == "all" else (translate_text(u, lang, tgt) or "")
+            self.speaker.say(u, lang)
+            if t:
+                self.speaker.say(t, tgt)
+
     # ------------------------------------------------------------------ плашка с переводом
     def _overlay(self, rect, text=""):
         cb = self.on_overlay
@@ -480,8 +499,9 @@ class Reader(threading.Thread):
 
                     tgt = self.cfg["target_lang"] if self.cfg["target_lang"] in LANGS else "ru"
                     off = bool(self.cfg["translate_off"])
-                    same = off or lang == tgt or same_language(lang, tgt)          # перевод выключен или язык совпал - только озвучка
-                    voice_lang = lang if off else tgt
+                    mode = self.cfg["sub_mode"]
+                    same = off or mode == "orig" or lang == tgt or same_language(lang, tgt)   # перевод выключен или язык совпал - только озвучка
+                    voice_lang = lang if (off or mode == "orig") else tgt
                     min_chars = int(self.cfg["min_chars"])
                     same_ratio = float(self.cfg["same_ratio"])
 
@@ -500,7 +520,7 @@ class Reader(threading.Thread):
                         continue
                     empty = 0
 
-                    use_overlay = bool(self.cfg["overlay"]) and not same and self.on_overlay is not None and bbox
+                    use_overlay = bool(self.cfg["overlay"]) and mode == "replace" and not same and self.on_overlay is not None and bbox
                     if use_overlay:
                         rect = self._rect(bbox)
                         if not shown_src or ratio(text, shown_src) < same_ratio:
@@ -555,7 +575,10 @@ class Reader(threading.Thread):
                                     overlay_on, last_rect = True, self._rect(bbox)
                             log("» " + say_src + ("\n→ " + out if not same else ""))
                             self.memory.add(text, tr_full, self.cfg["dedupe_memory"])
-                            self.speaker.say(out, voice_lang)
+                            if not same and mode in ("word", "phrase", "sent", "all"):
+                                self._say_units(say_src, out, lang, tgt, mode)
+                            else:
+                                self.speaker.say(out, voice_lang)
                             last_spoken = text
                     time.sleep(float(self.cfg["interval"]))
                 except Exception as e:

@@ -6,7 +6,7 @@ import queue
 import time
 from pathlib import Path
 
-VERSION = "1.10.2"
+VERSION = "1.11.0"
 APP_NAME = "SubtitleVoice"
 APP_TITLE = "Озвучка субтитров"
 
@@ -40,6 +40,9 @@ DEFAULTS = {
     "overlay_font_pct": 100,             # размер шрифта перевода на экране, % (100 = как у оригинала)
     "overlay_highlight": True,           # подсвечивать жёлтым слова, которые озвучиваются
     "overlay_pad": 10,                   # отступ плашки вокруг оригинального текста, пикс.
+    "areas": [],                         # сохранённые области субтитров: [{"name","region","mode"}]
+    "area_idx": 0,                       # номер выбранной области
+    "sub_mode": "replace",               # режим озвучки: orig|keep|replace|word|phrase|sent|all
     "dedupe": True,                      # не повторять уже озвученные фразы
     "dedupe_memory": 300,                # сколько последних фраз помнить
     "github_repo": "pugachej3-lang/subtitlevoice-windows",                   # владелец/репозиторий на GitHub для обновлений

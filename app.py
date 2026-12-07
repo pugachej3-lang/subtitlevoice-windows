@@ -24,6 +24,7 @@ from capture import Reader, ocr_available, select_region
 from overlay import TranslationOverlay
 import translate as tr
 from extras_ui import ExtrasMixin
+from areas_ui import AreasMixin, MODE_KEYS, MODES
 from indicator import CORNERS, Indicator
 import i18n
 import theme
@@ -38,7 +39,7 @@ ENGINE_TEXT = [
 TEST_PHRASE ="Проверка голоса. Так будут звучать субтитры в игре."
 
 
-class App(ExtrasMixin):
+class App(ExtrasMixin, AreasMixin):
     def __init__(self, cfg, minimized=False, autostart=False):
         self.cfg = cfg
         if not cfg["github_repo"]:
@@ -74,8 +75,11 @@ class App(ExtrasMixin):
         self.ocr_warned = False
         self.ui_q = queue.Queue()       # действия из фоновых потоков, выполняются в главном потоке
 
+        self._reset_fullscreen_regions()
+        self.init_areas()
         self.build_ui()
         self.refresh_voice_list()
+        self.refresh_areas()
         self.update_ui_state()
 
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
@@ -89,6 +93,21 @@ class App(ExtrasMixin):
         self.root.after(5000, self.watchdog)
 
     # ------------------------------------------------------------------ интерфейс
+    def _reset_fullscreen_regions(self):
+        """Области почти на весь экран (из старой кнопки «Весь экран») заменяем областью по умолчанию."""
+        try:
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            def big(r):
+                return isinstance(r, dict) and r.get("width", 0) >= 0.9 * sw and r.get("height", 0) >= 0.9 * sh
+            from config import DEFAULTS
+            for a in [self.cfg] + list(self.cfg["areas"]):
+                key = "region"
+                if big(a.get(key)):
+                    a[key] = dict(DEFAULTS["region"])
+                    log("Область «весь экран» заменена областью по умолчанию: выберите область субтитров вручную.")
+        except Exception:
+            pass
+
     def build_ui(self):
         root = self.root
         root.minsize(560, 420)
@@ -136,6 +155,14 @@ class App(ExtrasMixin):
                  font=("Georgia", 20, "bold italic")).pack(anchor="w")
         self.status_var = tk.StringVar()
         tk.Label(info, textvariable=self.status_var, bg=theme.RED_BAR, fg="white", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        self.trans_var = tk.StringVar()
+        tk.Label(info, textvariable=self.trans_var, bg=theme.RED_BAR, fg=theme.GOLD, font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        self.hdr_mode = ttk.Combobox(info, state="readonly", width=62, values=[t for _, t in MODES])
+        self.hdr_mode.pack(anchor="w", pady=(2, 2))
+        self.hdr_mode.bind("<<ComboboxSelected>>", lambda e: self.set_mode(MODE_KEYS[self.hdr_mode.current()]))
+        self.hdr_area = ttk.Combobox(info, state="readonly", width=62)
+        self.hdr_area.pack(anchor="w", pady=(0, 4))
+        self.hdr_area.bind("<<ComboboxSelected>>", lambda e: self.select_area(self.hdr_area.current()))
         self.hint_var = tk.StringVar()
         tk.Label(info, textvariable=self.hint_var, bg=theme.RED_BAR, fg="#ffe9e9", wraplength=500, justify="left").pack(anchor="w")
         row = ttk.Frame(top)
@@ -143,7 +170,6 @@ class App(ExtrasMixin):
         self.start_btn = ttk.Button(row, command=self.toggle, style="Green.TButton")
         self.start_btn.pack(side="left")
         ttk.Button(row, text="Выбрать область субтитров", command=self.pick_region, style="Orange.TButton").pack(side="left", padx=8)
-        ttk.Button(row, text="🖥 Весь экран", command=self.region_fullscreen, style="Blue.TButton").pack(side="left", padx=(0, 8))
         ttk.Button(row, text="📄 Читать документ…", command=self.open_doc_reader, style="Purple.TButton").pack(side="left")
         ttk.Button(row, text="✖ Закрыть программу полностью", command=self.close_all, style="Red.TButton").pack(side="right")
         self.region_var = tk.StringVar()
@@ -161,6 +187,7 @@ class App(ExtrasMixin):
         nb = ttk.Notebook(body)
         nb.pack(fill="both", expand=True, padx=12, pady=(4, 10))
         self.build_voice_tab(nb)
+        self.build_areas_tab(nb)
         self.build_ocr_tab(nb)
         self.build_lang_tab(nb)
         self.build_app_tab(nb)
@@ -393,6 +420,8 @@ class App(ExtrasMixin):
         else:
             self.status_var.set("Озвучка остановлена")
             self.start_btn.config(text="▶ Начать озвучку")
+        self.trans_var.set(self.translation_status_text())
+        self.refresh_areas()
         self.hint_var.set(f"{key} — начать озвучку, ещё раз {key} — пауза и это меню, "
                           f"двойное {key} — перезапуск программы")
         r = self.cfg["region"]
@@ -531,19 +560,6 @@ class App(ExtrasMixin):
         self.schedule_save()
         self.update_ui_state()
 
-    def region_fullscreen(self):
-        """Читать любой текст на всём экране (видео, браузер, PDF и т.д.)."""
-        try:
-            import ctypes
-            u = ctypes.windll.user32
-            w, h = int(u.GetSystemMetrics(0)), int(u.GetSystemMetrics(1))
-        except Exception:
-            w, h = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        self.cfg["region"] = {"left": 0, "top": 0, "width": w, "height": h}
-        self.cfg.save()
-        log(f"Область: весь экран {w}×{h}")
-        self.update_ui_state()
-
     def pick_region(self):
         self.busy = True
         try:
@@ -553,6 +569,7 @@ class App(ExtrasMixin):
             region = select_region(self.root)
             if region:
                 self.cfg["region"] = region
+                self.active_area()["region"] = dict(region)
                 self.cfg.save()
                 log(f"Область выбрана: {region['width']}×{region['height']}")
         finally:
@@ -840,6 +857,27 @@ def selftest():
     except Exception as e:
         ok = False
         lines.append(f"FAIL get_installed_languages: {e!r}")
+    try:
+        import capture
+        spoken = []
+        class _Sp:
+            def say(self, text, lang=None, *a, **k):
+                spoken.append((text, lang))
+        r = capture.Reader.__new__(capture.Reader)
+        r.speaker = _Sp()
+        capture.translate_text = lambda t, a, b: "<" + t + ">"
+        r._say_units("Hello big world. Bye", "<all>", "en", "ru", "word")
+        assert spoken[:4] == [("Hello", "en"), ("<Hello>", "ru"), ("big", "en"), ("<big>", "ru")], spoken
+        spoken.clear()
+        r._say_units("Hello big world. Bye", "<all>", "en", "ru", "sent")
+        assert [s[0] for s in spoken] == ["Hello big world.", "<Hello big world.>", "Bye", "<Bye>"], spoken
+        spoken.clear()
+        r._say_units("Hello big world. Bye", "<all>", "en", "ru", "all")
+        assert spoken == [("Hello big world. Bye", "en"), ("<all>", "ru")], spoken
+        lines.append("OK say_units modes")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL say_units: {e!r}")
     lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
     try:
         Path(sys.executable).with_name("selftest.txt").write_text("\n".join(lines), encoding="utf-8")

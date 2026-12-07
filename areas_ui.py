@@ -1,0 +1,173 @@
+"""Вкладка «Субтитры»: сохранённые области экрана и режим озвучки для каждой."""
+import tkinter as tk
+from tkinter import messagebox, simpledialog, ttk
+
+import translate as tr
+from capture import select_region
+from config import APP_TITLE, log
+from docreader import MODES
+
+MODE_KEYS = [k for k, _ in MODES]
+MODE_TEXT = dict(MODES)
+
+
+class AreasMixin:
+    # ---- данные ----
+    def init_areas(self):
+        cfg = self.cfg
+        if cfg["sub_mode"] not in MODE_KEYS:
+            cfg["sub_mode"] = "replace"
+        areas = [a for a in cfg["areas"] if isinstance(a, dict) and isinstance(a.get("region"), dict)]
+        if not areas:
+            areas = [{"name": "Область субтитров - 1", "region": dict(cfg["region"]), "mode": cfg["sub_mode"]}]
+        for a in areas:
+            if a.get("mode") not in MODE_KEYS:
+                a["mode"] = "replace"
+        cfg["areas"] = areas
+        cfg["area_idx"] = min(max(int(cfg["area_idx"]), 0), len(areas) - 1)
+        self._apply_area(save=False)
+
+    def _apply_area(self, save=True):
+        a = self.cfg["areas"][self.cfg["area_idx"]]
+        self.cfg["region"] = dict(a["region"])
+        self.cfg["sub_mode"] = a["mode"]
+        self.reader.memory.clear()
+        if save:
+            self.cfg.save()
+
+    def area_names(self):
+        return [a["name"] for a in self.cfg["areas"]]
+
+    def active_area(self):
+        return self.cfg["areas"][self.cfg["area_idx"]]
+
+    # ---- действия ----
+    def select_area(self, idx):
+        if idx < 0 or idx >= len(self.cfg["areas"]) or idx == self.cfg["area_idx"]:
+            return
+        self.cfg["area_idx"] = idx
+        self._apply_area()
+        self.update_ui_state()
+        log(f"Выбрана область: {self.active_area()['name']}")
+
+    def set_mode(self, key):
+        if key not in MODE_KEYS:
+            return
+        self.cfg["sub_mode"] = key
+        self.active_area()["mode"] = key
+        self.reader.memory.clear()
+        self.schedule_save()
+        self.update_ui_state()
+        log("Режим озвучки: " + MODE_TEXT[key])
+
+    def add_area(self):
+        region = self._grab_region()
+        if not region:
+            return
+        names = set(self.area_names())
+        n = len(names) + 1
+        while f"Область субтитров - {n}" in names:
+            n += 1
+        self.cfg["areas"].append({"name": f"Область субтитров - {n}", "region": region, "mode": self.cfg["sub_mode"]})
+        self.cfg["area_idx"] = len(self.cfg["areas"]) - 1
+        self._apply_area()
+        self.update_ui_state()
+
+    def redo_area(self):
+        """Выбрать заново положение текущей области."""
+        region = self._grab_region()
+        if region:
+            self.active_area()["region"] = region
+            self._apply_area()
+            self.update_ui_state()
+
+    def rename_area(self):
+        a = self.active_area()
+        name = simpledialog.askstring(APP_TITLE, "Новое название области:", initialvalue=a["name"], parent=self.root)
+        if name and name.strip():
+            a["name"] = name.strip()[:60]
+            self.cfg.save()
+            self.update_ui_state()
+
+    def delete_area(self):
+        if len(self.cfg["areas"]) <= 1:
+            messagebox.showinfo(APP_TITLE, "Должна остаться хотя бы одна область.")
+            return
+        a = self.active_area()
+        if not messagebox.askyesno(APP_TITLE, f"Удалить «{a['name']}»?"):
+            return
+        del self.cfg["areas"][self.cfg["area_idx"]]
+        self.cfg["area_idx"] = max(0, self.cfg["area_idx"] - 1)
+        self._apply_area()
+        self.update_ui_state()
+
+    def _grab_region(self):
+        self.busy = True
+        try:
+            self.root.withdraw()
+            self.root.update()
+            self.root.after(250)
+            region = select_region(self.root)
+        finally:
+            self.root.deiconify()
+            self.busy = False
+        if region:
+            log(f"Область выбрана: {region['width']}×{region['height']}")
+        return region
+
+    # ---- интерфейс ----
+    def build_areas_tab(self, nb):
+        f = ttk.Frame(nb)
+        nb.add(f, text="Субтитры")
+        lf = ttk.LabelFrame(f, text="Сохранённые области субтитров (выбор мышкой сразу применяется)")
+        lf.pack(fill="x", padx=8, pady=8)
+        self.area_list = tk.Listbox(lf, height=6, exportselection=False, font=("Segoe UI", 11), activestyle="none")
+        self.area_list.pack(fill="x", padx=10, pady=(8, 4))
+        self.area_list.bind("<<ListboxSelect>>", self._on_area_list)
+        row = ttk.Frame(lf)
+        row.pack(fill="x", padx=10, pady=(0, 8))
+        ttk.Button(row, text="➕ Добавить область", style="Green.TButton", command=self.add_area).pack(side="left", padx=(0, 6))
+        ttk.Button(row, text="🎯 Выбрать заново", style="Orange.TButton", command=self.redo_area).pack(side="left", padx=(0, 6))
+        ttk.Button(row, text="✏ Переименовать", style="Blue.TButton", command=self.rename_area).pack(side="left", padx=(0, 6))
+        ttk.Button(row, text="🗑 Удалить", style="Red.TButton", command=self.delete_area).pack(side="left")
+
+        mf = ttk.LabelFrame(f, text="Режим озвучки для выбранной области")
+        mf.pack(fill="x", padx=8, pady=4)
+        self.area_mode_var = tk.StringVar()
+        for k, t in MODES:
+            ttk.Radiobutton(mf, text=t, value=k, variable=self.area_mode_var,
+                            command=lambda: self.set_mode(self.area_mode_var.get())).pack(anchor="w", padx=10, pady=2)
+        ttk.Label(f, justify="left", wraplength=560,
+                  text="Режимы 2–7 переводят на язык из вкладки «Язык и перевод» и читают голосом из вкладки «Голос». "
+                       "Если язык субтитров совпадает с языком озвучки, текст просто озвучивается. "
+                       "Режим также меняется быстро в главном окне под надписью «Перевод включён».").pack(anchor="w", padx=10, pady=8)
+
+    def _on_area_list(self, _=None):
+        sel = self.area_list.curselection()
+        if sel:
+            self.select_area(int(sel[0]))
+
+    def refresh_areas(self):
+        """Обновить списки областей и режимов во всех местах окна."""
+        names = self.area_names()
+        idx = self.cfg["area_idx"]
+        if getattr(self, "area_list", None) is not None:
+            self.area_list.delete(0, "end")
+            for i, n in enumerate(names):
+                self.area_list.insert("end", ("● " if i == idx else "   ") + n)
+            self.area_list.selection_clear(0, "end")
+            self.area_list.selection_set(idx)
+            self.area_mode_var.set(self.cfg["sub_mode"])
+        if getattr(self, "hdr_area", None) is not None:
+            self.hdr_area.configure(values=names)
+            self.hdr_area.current(idx)
+            self.hdr_mode.current(MODE_KEYS.index(self.cfg["sub_mode"]))
+
+    def translation_status_text(self):
+        cfg = self.cfg
+        if cfg["translate_off"]:
+            return "Перевод выключен — текст читается как есть"
+        if cfg["sub_mode"] == "orig":
+            return "Перевод выключен — читается оригинал на своём языке"
+        name = tr.LANGS.get(cfg["target_lang"], {}).get("name", cfg["target_lang"])
+        return f"Перевод включён → {name}"
