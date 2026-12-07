@@ -167,18 +167,43 @@ def apply_zip(zip_path):
     return updated
 
 
-def restart_app(extra_args=()):
-    """Запускает новую копию программы после выхода текущей (пока она держит блокировку одного экземпляра)."""
+def restart_script(extra_args=()):
+    """Текст bat-файла перезапуска: ждёт, пока старая копия полностью выйдет, затем запускает новую."""
     args = " ".join(extra_args)
     if FROZEN:
-        cmd = f'ping -n 4 127.0.0.1 >nul & "{Path(sys.executable)}" {args}'
+        exe = Path(sys.executable)
+        start = f'start "" "{exe}" {args}'
+        wait = f"""set N=0
+:wait
+tasklist /FI "IMAGENAME eq {exe.name}" 2>nul | find /I "{exe.name}" >nul
+if errorlevel 1 goto go
+set /a N+=1
+if %N% GEQ 20 goto go
+ping -n 2 127.0.0.1 >nul
+goto wait
+:go
+ping -n 2 127.0.0.1 >nul
+"""
     else:
         exe = Path(sys.executable)
         py = exe.with_name("pythonw.exe")
         py = py if py.exists() else exe
-        cmd = f'ping -n 4 127.0.0.1 >nul & "{py}" "{APP_DIR / "app.py"}" {args}'
+        start = f'start "" "{py}" "{APP_DIR / "app.py"}" {args}'
+        wait = "ping -n 7 127.0.0.1 >nul\n"
+    return f"""@echo off
+set LOG=%TEMP%\\subvoice_restart.log
+echo restart %date% %time% > "%LOG%"
+{wait}echo starting >> "%LOG%"
+{start}
+"""
+
+
+def restart_app(extra_args=()):
+    """Запускает новую копию программы после выхода текущей (пока она держит блокировку одного экземпляра)."""
+    bat = temp_file(".bat")
+    Path(bat).write_text(restart_script(extra_args), encoding="utf-8")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    subprocess.Popen(["cmd", "/c", cmd], creationflags=flags, close_fds=True,
+    subprocess.Popen(["cmd", "/c", bat], creationflags=flags, close_fds=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 

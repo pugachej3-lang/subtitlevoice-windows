@@ -506,7 +506,7 @@ class App(ExtrasMixin, AreasMixin):
         except Exception as e:
             log(f"Не удалось перезапустить: {e}")
             return
-        threading.Timer(4.0, lambda: os._exit(0)).start()     # на случай, если что-то держит процесс
+        threading.Timer(3.0, lambda: os._exit(0)).start()     # на случай, если что-то держит процесс
         self.quit()
 
     def watchdog(self):
@@ -896,6 +896,13 @@ def selftest():
     except Exception as e:
         ok = False
         lines.append(f"FAIL indicator menu: {e!r}")
+    try:
+        sc = updater.restart_script(["--minimized", "--start"])
+        assert "--minimized --start" in sc and "start \"\"" in sc and "tasklist" in sc, sc
+        lines.append("OK restart script")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL restart script: {e!r}")
     lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
     try:
         Path(sys.executable).with_name("selftest.txt").write_text("\n".join(lines), encoding="utf-8")
