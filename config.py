@@ -6,7 +6,7 @@ import queue
 import time
 from pathlib import Path
 
-VERSION = "1.12.1"
+VERSION = "1.12.2"
 APP_NAME = "SubtitleVoice"
 APP_TITLE = "Озвучка субтитров"
 
@@ -35,6 +35,7 @@ DEFAULTS = {
     "target_lang": "ru",                 # на каком языке озвучивать и показывать субтитры
     "auto_candidates": ["ru", "en"],     # какие языки проверять при автоопределении
     "voices": {},                        # выбранные голоса по языкам: {"ru": {"piper": ..., "edge": ..., "sapi": ...}}
+    "translate_reset_done": False,       # разовый сброс галочки «Отключить перевод» (версия 1.12.2)
     "translate_off": False,              # принудительно выключить перевод: только озвучка текста как есть
     "overlay": True,                     # закрывать оригинал чёрной плашкой с переводом
     "overlay_font_pct": 100,             # размер шрифта перевода на экране, % (100 = как у оригинала)
@@ -71,6 +72,9 @@ class Config(dict):
                 for key in DEFAULTS:
                     if key in data:
                         cfg[key] = data[key]
+                if not data.get("translate_reset_done"):
+                    cfg["translate_off"] = False
+                    cfg["translate_reset_done"] = True
                 # перенос голосов из старого формата (версия 1.1 и ниже) в голоса по языкам
                 if not cfg["voices"] and ("piper_voice" in data or "edge_voice" in data):
                     old = str(data.get("piper_voice", "denis"))
