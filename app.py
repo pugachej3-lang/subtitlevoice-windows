@@ -24,6 +24,7 @@ from capture import Reader, ocr_available, select_region
 from overlay import TranslationOverlay
 import translate as tr
 from extras_ui import ExtrasMixin
+from tray import Tray
 from areas_ui import AreasMixin, MODE_KEYS, MODES
 from indicator import CORNERS, Indicator
 import i18n
@@ -83,14 +84,23 @@ class App(ExtrasMixin, AreasMixin):
         self.refresh_areas()
         self.update_ui_state()
 
-        self.root.protocol("WM_DELETE_WINDOW", self.quit)
+        self.tray = None
+        self.show_evt = None
+        if "--uitest" not in sys.argv:
+            self.show_evt = ctypes.windll.kernel32.CreateEventW(None, False, False, "SubtitleVoice_show_window")
+            self.tray = Tray(lambda: self.ui_q.put(self.show_window), lambda: self.ui_q.put(self.toggle),
+                             lambda: self.ui_q.put(self.quit), lambda: self.reading, lambda: self.cfg["hotkey"])
+            if not self.tray.start():
+                self.tray = None
+        self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
+        self.root.bind("<Unmap>", self._on_unmap)
         self.root.after(40, self.poll_hotkey)
         self.root.after(200, self.poll_logs)
         self.lag = {"since": None, "cool": 0.0, "paused": False, "paused_at": 0.0, "drained": None}
         self.root.after(1000, self._lag_tick)
         self.root.after(1200, self.first_run_checks)
         if minimized:
-            self.root.after(100, self.root.iconify)
+            self.root.after(100, self.hide_to_tray)
         if autostart and self.cfg["region"]:
             self.root.after(1500, self.start_reading)       # после перезапуска сразу продолжаем озвучку
         self.root.after(5000, self.watchdog)
@@ -514,6 +524,8 @@ class App(ExtrasMixin, AreasMixin):
             self.status_var.set("Озвучка остановлена")
             self.start_btn.config(text="▶ Начать озвучку")
         self.trans_var.set(self.translation_status_text())
+        if getattr(self, "tray", None) is not None:
+            self.tray.refresh()
         self.refresh_areas()
         self.hint_var.set(f"{key} — начать озвучку, ещё раз {key} — пауза и это меню, "
                           f"двойное {key} — перезапуск программы")
@@ -568,7 +580,7 @@ class App(ExtrasMixin, AreasMixin):
         self.reading = True
         self.update_ui_state()
         self.beep(True)
-        self.root.iconify()
+        self.hide_to_tray()
         log("Озвучка включена.")
 
     def pause_reading(self):
@@ -620,8 +632,25 @@ class App(ExtrasMixin, AreasMixin):
             log(f"Проверка работы: {e}")
         self.root.after(5000, self.watchdog)
 
+    def hide_to_tray(self):
+        """Прячем окно: на панели задач кнопки нет, значок остаётся возле часов, F11 работает."""
+        if self.tray is None:
+            self.root.iconify()
+            return
+        self.root.withdraw()
+        self.tray.hint_once()
+
+    def _on_unmap(self, event):
+        if event.widget is self.root and getattr(self, 'tray', None) is not None and not getattr(self, 'busy', False):
+            try:
+                if self.root.state() == "iconic":          # кнопка «Свернуть» тоже прячет окно в трей
+                    self.root.after_idle(self.hide_to_tray)
+            except Exception:
+                pass
+
     def close_all(self):
-        if messagebox.askyesno(APP_TITLE, "Закрыть программу полностью?\nОзвучка прекратится, значок исчезнет с панели задач."):
+        if messagebox.askyesno(APP_TITLE, "Закрыть программу полностью?\nОзвучка прекратится и значок возле часов исчезнет. "
+                               "Чтобы просто спрятать окно, используйте крестик или «Свернуть»."):
             self.quit()
 
     def show_window(self):
@@ -646,6 +675,8 @@ class App(ExtrasMixin, AreasMixin):
                 self.last_press = now
                 self.toggle()
         self.prev_key = down
+        if self.show_evt and ctypes.windll.kernel32.WaitForSingleObject(self.show_evt, 0) == 0:
+            self.show_window()                 # вторая копия программы просит показать окно первой
         self.root.after(40, self.poll_hotkey)
 
     def on_hotkey(self, _=None):
@@ -911,6 +942,8 @@ class App(ExtrasMixin, AreasMixin):
 
     def quit(self):
         try:
+            if self.tray is not None:
+                self.tray.stop()
             self.reader.quit = True
             self.reader.active.clear()
             self.cfg.save()
@@ -1020,6 +1053,14 @@ def selftest():
     except Exception as e:
         ok = False
         lines.append(f"FAIL translate guards: {e!r}")
+    try:
+        import pystray  # noqa
+        from tray import Tray as _T, _icon_path
+        assert _icon_path() is not None, "icon.ico not found"
+        lines.append("OK tray imports")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL tray: {e!r}")
     lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
     try:
         Path(sys.executable).with_name("selftest.txt").write_text("\n".join(lines), encoding="utf-8")
@@ -1062,9 +1103,16 @@ def main():
     # только одна копия программы
     mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "SubtitleVoice_single_instance" + ("_ui" if uitest else ""))
     if ctypes.windll.kernel32.GetLastError() == 183:
+        try:                                           # просим первую копию показать своё окно
+            ev = ctypes.windll.kernel32.OpenEventW(0x0002, False, "SubtitleVoice_show_window")
+            if ev:
+                ctypes.windll.kernel32.SetEvent(ev)
+                return
+        except Exception:
+            pass
         root = tk.Tk()
         root.withdraw()
-        messagebox.showinfo(APP_TITLE, "Программа уже запущена. Нажмите F11 или найдите её значок на панели задач.")
+        messagebox.showinfo(APP_TITLE, "Программа уже запущена. Нажмите F11 или найдите её значок возле часов.")
         return
 
     sys.excepthook = handle_crash
