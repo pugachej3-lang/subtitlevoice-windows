@@ -526,7 +526,8 @@ class ExtrasMixin:
                 info = updater.check_latest(repo)
                 self.ui_q.put(lambda: self._on_checked(info, manual))
             except Exception as e:
-                self.ui_q.put(lambda: self._on_check_failed(str(e), manual))
+                msg = str(e)
+                self.ui_q.put(lambda: self._on_check_failed(msg, manual))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -580,7 +581,8 @@ class ExtrasMixin:
                 updated = updater.apply_zip(tmp)
                 self.ui_q.put(lambda: self._update_done(updated, silent))
             except Exception as e:
-                self.ui_q.put(lambda: self._update_failed(str(e)))
+                msg = str(e)
+                self.ui_q.put(lambda: self._update_failed(msg))
 
         def tick():
             if self.upd_busy and prog["p"] < 100:
@@ -604,7 +606,8 @@ class ExtrasMixin:
                 updated = updater.apply_zip(path)
                 self.ui_q.put(lambda: self._update_done(updated))
             except Exception as e:
-                self.ui_q.put(lambda: self._update_failed(str(e)))
+                msg = str(e)
+                self.ui_q.put(lambda: self._update_failed(msg))
 
         threading.Thread(target=work, daemon=True).start()
 
