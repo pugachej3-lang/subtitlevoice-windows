@@ -6,7 +6,7 @@ import queue
 import time
 from pathlib import Path
 
-VERSION = "1.15.1"
+VERSION = "1.16.0"
 APP_NAME = "SubtitleVoice"
 APP_TITLE = "Озвучка субтитров"
 
@@ -45,6 +45,11 @@ DEFAULTS = {
     "area_idx": 0,                       # номер выбранной области
     "sub_mode": "replace",               # режим озвучки: orig|keep|replace|word|phrase|sent|all
     "lag_action": "ask",                 # если озвучка не успевает: ask|faster|pause|none
+    "online_provider": "offline",        # источник перевода: offline|google|deepl|gcloud
+    "online_key": "",                    # ключ DeepL / Google Cloud
+    "auto_tune": True,                   # автоподбор масштаба/контраста распознавания для каждой области
+    "profiles_on": True,                 # профили по программам включены
+    "profiles": [],                      # [{"name","proc","title","area","mode","engine","voice"}]
     "dedupe": True,                      # не повторять уже озвученные фразы
     "dedupe_memory": 300,                # сколько последних фраз помнить
     "github_repo": "pugachej3-lang/subtitlevoice-windows",                   # владелец/репозиторий на GitHub для обновлений

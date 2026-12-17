@@ -117,6 +117,7 @@ class Speaker:
         self.sapi = SapiEngine()
         self.edge_block_until = 0.0
         self.paused = False
+        self.on_unit = None
         self.on_start = None          # on_start(tag) / on_end(tag): вызываются из потока воспроизведения (чтение документов)
         self.on_end = None
         self.on_play = None           # on_play(секунды) - началась озвучка обычной фразы (для подсветки слов)
@@ -268,6 +269,14 @@ class Speaker:
             if path or tag is not None:        # для документа метку передаём и при неудаче, чтобы чтение не застряло
                 self.audio_q.put((epoch, path, tag))
 
+    def _fire_unit(self, kind, tag):
+        """Метки ("sv", ...) от режимов «оригинал, затем перевод» на экране: сообщаем читателю, какой кусок звучит."""
+        if self.on_unit is not None and isinstance(tag, tuple) and tag and tag[0] == "sv":
+            try:
+                self.on_unit(kind, tag)
+            except Exception:
+                pass
+
     def _fire(self, cb, tag):
         if cb is not None and tag is not None:
             try:
@@ -285,6 +294,7 @@ class Speaker:
                 self._remove(path)
                 self._fire(self.on_start, tag)
                 self._fire(self.on_end, tag)
+                self._fire_unit("end", tag)
                 continue
             try:
                 pygame.mixer.music.load(path)
@@ -295,9 +305,11 @@ class Speaker:
                 self._remove(path)
                 self._fire(self.on_start, tag)
                 self._fire(self.on_end, tag)
+                self._fire_unit("end", tag)
                 continue
             self._fire(self.on_start, tag)
-            if tag is None and self.on_play is not None:
+            self._fire_unit("start", tag)
+            if (tag is None or (isinstance(tag, tuple) and tag and tag[0] == "sv")) and self.on_play is not None:
                 try:
                     dur = pygame.mixer.Sound(path).get_length()
                 except Exception:
@@ -316,6 +328,7 @@ class Speaker:
             self._remove(path)
             if epoch == self.epoch:
                 self._fire(self.on_end, tag)
+                self._fire_unit("end", tag)
 
     @staticmethod
     def _remove(path):

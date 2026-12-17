@@ -72,13 +72,14 @@ def select_region(master):
     return result.get("region")
 
 
-def preprocess(img, cfg):
-    """Подготовка кадра. Возвращает (картинка для OCR, доля «чернил» после порога)."""
+def preprocess(img, cfg, scale=None, thr=None):
+    """Подготовка кадра. Возвращает (картинка для OCR, доля «чернил» после порога).
+    scale/thr - подобранные для этой области значения (иначе из настроек)."""
     img = img.convert("L")
-    scale = max(1, int(cfg["scale"]))
+    scale = max(1, int(scale if scale is not None else cfg["scale"]))
     if scale > 1:
         img = img.resize((img.width * scale, img.height * scale), Image.LANCZOS)
-    thr = int(cfg["threshold"])
+    thr = int(thr if thr is not None else cfg["threshold"])
     ink = 1.0
     if thr > 0:
         hist = img.histogram()
@@ -91,6 +92,22 @@ def preprocess(img, cfg):
     else:
         img = ImageOps.autocontrast(img)
     return img.convert("RGBA"), ink
+
+
+def text_quality(text, lang):
+    """Оценка 0..1, насколько распознанный текст похож на настоящий текст на этом языке (а не на мусор)."""
+    chars = [ch for ch in text if not ch.isspace()]
+    words = re.findall(r"[^\W_]+(?:['’\-][^\W_]+)*", text, re.U)
+    if not chars or not words:
+        return 0.0
+    letters = sum(1 for ch in chars if ch.isalpha()) / len(chars)
+    wordfrac = sum(1 for w in words if len(w) >= 2 and w.isalpha()) / len(words)
+    script = script_ratio(text, lang)
+    det = 0.5
+    if len(text) >= 12:
+        g, p = detect(text)
+        det = p if g == lang else 0.2
+    return 0.35 * letters + 0.25 * wordfrac + 0.2 * script + 0.2 * det
 
 
 async def recognize(engine, img):
@@ -282,6 +299,10 @@ class Reader(threading.Thread):
         super().__init__(daemon=True)
         self.cfg = cfg
         self.speaker = speaker
+        self._unit_txt = {}
+        self._unit_gen = 0
+        self._unit_shown = False
+        speaker.on_unit = self._on_unit
         self.active = threading.Event()      # озвучка включена
         self.test_flag = threading.Event()   # запрос на пробное распознавание
         self.test_q = queue.Queue()          # результат пробного распознавания
@@ -337,6 +358,49 @@ class Reader(threading.Thread):
         else:
             text, bbox = self.loop.run_until_complete(recognize(eng, proc))
         return clean(text, self.cfg, code), bbox
+
+    def _ocr_override(self):
+        try:
+            a = self.cfg["areas"][self.cfg["area_idx"]]
+            o = a.get("ocr") or {}
+            return {"scale": o.get("scale"), "thr": o.get("thr")}
+        except Exception:
+            return {}
+
+    def _maybe_tune(self, img, lang, text, bbox):
+        """Текст похож на мусор: пробуем другой масштаб/контраст и запоминаем лучший вариант для этой области."""
+        if not self.cfg["auto_tune"] or len(text) < 6 or time.time() - getattr(self, "_tune_at", 0) < 25:
+            return text, bbox
+        q0 = text_quality(text, lang)
+        if q0 >= 0.72:
+            return text, bbox
+        self._tune_at = time.time()
+        cur = self._ocr_override()
+        cur_s = cur.get("scale") or int(self.cfg["scale"])
+        cur_t = cur.get("thr") if cur.get("thr") is not None else int(self.cfg["threshold"])
+        best = (q0 * (sum(ch.isalpha() for ch in text) ** 0.5), cur_s, cur_t, text, bbox)
+        for s in (2, 3, 4):
+            for t in {int(self.cfg["threshold"]), 0}:
+                if (s, t) == (cur_s, cur_t):
+                    continue
+                try:
+                    p2, _ink = preprocess(img, self.cfg, s, t)
+                    t2, b2 = self.read(p2, lang)
+                except Exception:
+                    continue
+                sc = text_quality(t2, lang) * (sum(ch.isalpha() for ch in t2) ** 0.5)
+                if sc > best[0]:
+                    best = (sc, s, t, t2, b2)
+        if best[1:3] != (cur_s, cur_t) and best[0] > 1.15 * (q0 * (sum(ch.isalpha() for ch in text) ** 0.5)):
+            try:
+                self.cfg["areas"][self.cfg["area_idx"]]["ocr"] = {"scale": best[1], "thr": best[2]}
+                self.cfg.save()
+            except Exception:
+                pass
+            log(f"Подобраны настройки распознавания для области: масштаб ×{best[1]}, "
+                f"{'контраст' if best[2] == 0 else 'порог ' + str(best[2])}.")
+            return best[3], best[4]
+        return text, bbox
 
     def pick_language(self, proc, ink, avail, cur):
         """Определяет язык субтитров. Возвращает (язык, текст, рамка).
@@ -401,8 +465,9 @@ class Reader(threading.Thread):
         rem = new[m.b + m.size:].strip(" ,.-—")
         return rem if len(rem) >= int(self.cfg["min_chars"]) else None
 
-    def _say_units(self, src, full_tr, lang, tgt, mode):
-        """Режимы «оригинал, затем перевод»: по слову, по фразам, по предложениям или весь текст."""
+    def _say_units(self, src, full_tr, lang, tgt, mode, rect=None):
+        """Режимы «оригинал, затем перевод»: по слову, по фразам, по предложениям или весь текст.
+        rect: где показывать плашку с озвучиваемым куском (None - без плашки)."""
         if mode == "all":
             units = [src]
         elif mode == "sent":
@@ -414,11 +479,30 @@ class Reader(threading.Thread):
             units = re.findall(r"\w+(?:['’\-]\w+)*", src, re.U)
             if len(units) > 40:                       # слишком длинный текст: читаем по предложениям
                 units = [u for u in re.split(r"(?<=[.!?…])\s+", src) if u.strip()]
-        for u in units:
+        self._unit_gen += 1
+        gen = self._unit_gen
+        self._unit_txt = {}
+        for i, u in enumerate(units):
             t = full_tr if mode == "all" else (translate_text(u, lang, tgt) or "")
-            self.speaker.say(u, lang)
+            to = ("sv", gen, i, "o")
+            self._unit_txt[to] = (u, rect)
+            self.speaker.say(u, lang, tag=to)
             if t:
-                self.speaker.say(t, tgt)
+                tt = ("sv", gen, i, "t")
+                self._unit_txt[tt] = (t, rect)
+                self.speaker.say(t, tgt, tag=tt)
+
+    def _on_unit(self, kind, tag):
+        """Из потока озвучки: показываем плашку с тем куском, который сейчас звучит."""
+        item = self._unit_txt.get(tag)
+        if kind == "start" and item and item[1] is not None:
+            self._unit_shown = True
+            self._overlay(item[1], item[0])
+
+    def _hide_unit_plate(self):
+        if self._unit_shown and self.speaker.backlog() == 0:
+            self._unit_shown = False
+            self._overlay(None)
 
     # ------------------------------------------------------------------ плашка с переводом
     def _overlay(self, rect, text=""):
@@ -472,6 +556,7 @@ class Reader(threading.Thread):
         with mss.mss() as sct:
             while not self.quit:
                 self.beat = time.time()
+                self._hide_unit_plate()
                 try:
                     # новое окно или вкладка: сбрасываем состояние распознавания и начинаем заново
                     fg = foreground_key()
@@ -520,7 +605,7 @@ class Reader(threading.Thread):
                         continue
                     shot = sct.grab(reg)
                     img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-                    proc, ink = preprocess(img, self.cfg)
+                    proc, ink = preprocess(img, self.cfg, **self._ocr_override())
                     lang, text, bbox = self.pick_language(proc, ink, avail, cur)
                     if lang not in avail or (self.cfg["translate_off"] and lang != self.cfg["target_lang"]
                                              and self.cfg["target_lang"] in avail):
@@ -528,6 +613,7 @@ class Reader(threading.Thread):
                         text, bbox = self.read(proc, lang)      # проверка: язык должен быть из выбранных
                     cur = lang
                     self.current_lang = lang
+                    text, bbox = self._maybe_tune(img, lang, text, bbox)
 
                     if self.test_flag.is_set():
                         self.test_flag.clear()
@@ -624,7 +710,8 @@ class Reader(threading.Thread):
                             log("» " + say_src + ("\n→ " + out if not same else ""))
                             self.memory.add(text, tr_full, self.cfg["dedupe_memory"])
                             if not same and mode in ("word", "phrase", "sent", "all"):
-                                self._say_units(say_src, out, lang, tgt, mode)
+                                uplate = bool(self.cfg["overlay"]) and self.on_overlay is not None and bbox
+                                self._say_units(say_src, out, lang, tgt, mode, self._prect(bbox, "below") if uplate else None)
                             else:
                                 self.speaker.say(out, voice_lang)
                             last_spoken = text

@@ -20,6 +20,11 @@ LAG_TEXT = {"ask": "Предлагать выбор на экране (уско�
 
 
 class AreasMixin:
+    def reset_area_ocr(self):
+        self.active_area().pop("ocr", None)
+        self.cfg.save()
+        log("Подобранные настройки распознавания области сброшены.")
+
     def _set_lag_action(self):
         for k, v in LAG_TEXT.items():
             if v == self.lag_var.get():
@@ -167,6 +172,12 @@ class AreasMixin:
         ttk.Button(fr, text="Как у оригинала (100%)", style="Blue.TButton", command=lambda: self._bump_font(0)).pack(side="left")
         ttk.Label(ff, text="Применяется к следующей озвученной фразе. 100% = размер, как у оригинального текста.",
                   wraplength=540, justify="left").pack(anchor="w", padx=10, pady=(0, 8))
+        self.build_profiles_ui(f)
+        tf = ttk.LabelFrame(f, text="Распознавание текста в области")
+        tf.pack(fill="x", padx=8, pady=4)
+        self.check(tf, "Автоподбор масштаба и контраста (если текст распознаётся плохо; запоминается для области)", "auto_tune")
+        ttk.Button(tf, text="Сбросить подобранные настройки этой области", command=self.reset_area_ocr).pack(anchor="w", padx=10, pady=(0, 8))
+
         lagf = ttk.LabelFrame(f, text="Если озвучка не успевает за субтитрами")
         lagf.pack(fill="x", padx=8, pady=4)
         self.lag_var = tk.StringVar(value=LAG_TEXT[self.cfg["lag_action"]] if self.cfg["lag_action"] in LAG_TEXT else LAG_TEXT["ask"])

@@ -7,6 +7,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import json
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 from config import log
@@ -319,10 +323,93 @@ def install_pair(src, dst, progress=None):
     return True, f"Готово: {LANGS[src]['name']} → {LANGS[dst]['name']}."
 
 
+# ---------------------------------------------------------------- онлайн-перевод (необязательный)
+ONLINE = {"provider": "offline", "key": ""}          # offline | google | deepl | gcloud
+_online_fail_until = 0.0
+_online_cache = {}
+_GOOGLE_CODES = {"nb": "no", "he": "iw", "zh": "zh-CN", "tl": "tl"}
+_DEEPL_TARGET = {"en": "EN-US", "pt": "PT-PT", "zh": "ZH", "nb": "NB"}
+ONLINE_PROVIDERS = [("offline", "Офлайн (Argos) — по умолчанию, без интернета"),
+                    ("google", "Google (онлайн, без ключа)"),
+                    ("deepl", "DeepL (онлайн, нужен ключ)"),
+                    ("gcloud", "Google Cloud Translate (онлайн, нужен ключ)")]
+
+
+def set_online(provider, key=""):
+    ONLINE["provider"] = provider if provider in dict(ONLINE_PROVIDERS) else "offline"
+    ONLINE["key"] = (key or "").strip()
+    global _online_fail_until
+    _online_fail_until = 0.0
+
+
+def _http(url, data=None, headers=None, timeout=7):
+    """HTTP-запрос (в тестах подменяется). Возвращает текст ответа."""
+    req = urllib.request.Request(url, data=data, headers=headers or {"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", errors="replace")
+
+
+def _online_chunk(text, src, dst):
+    prov, key = ONLINE["provider"], ONLINE["key"]
+    if prov == "google":
+        q = urllib.parse.urlencode({"client": "gtx", "sl": _GOOGLE_CODES.get(src, src), "tl": _GOOGLE_CODES.get(dst, dst),
+                                    "dt": "t", "q": text})
+        data = json.loads(_http("https://translate.googleapis.com/translate_a/single?" + q))
+        return "".join(part[0] for part in data[0] if part and part[0])
+    if prov == "deepl":
+        if not key:
+            raise RuntimeError("не указан ключ DeepL")
+        host = "api-free.deepl.com" if key.endswith(":fx") else "api.deepl.com"
+        body = urllib.parse.urlencode({"text": text, "source_lang": src.upper() if src != "nb" else "NB",
+                                       "target_lang": _DEEPL_TARGET.get(dst, dst.upper())}).encode()
+        data = json.loads(_http(f"https://{host}/v2/translate", body,
+                                {"Authorization": f"DeepL-Auth-Key {key}", "User-Agent": "SubtitleVoice"}))
+        return data["translations"][0]["text"]
+    if prov == "gcloud":
+        if not key:
+            raise RuntimeError("не указан ключ Google Cloud")
+        body = urllib.parse.urlencode({"q": text, "source": _GOOGLE_CODES.get(src, src), "target": _GOOGLE_CODES.get(dst, dst),
+                                       "format": "text", "key": key}).encode()
+        data = json.loads(_http("https://translation.googleapis.com/language/translate/v2", body))
+        import html
+        return html.unescape(data["data"]["translations"][0]["translatedText"])
+    raise RuntimeError("онлайн-перевод выключен")
+
+
+def _translate_online(text, src, dst):
+    """Онлайн-перевод. None: не получилось (нет сети, ошибка ключа, лимит) - тогда работает офлайн-перевод."""
+    global _online_fail_until
+    if ONLINE["provider"] == "offline" or time.time() < _online_fail_until:
+        return None
+    ckey = (ONLINE["provider"], src, dst, text)
+    if ckey in _online_cache:
+        return _online_cache[ckey]
+    try:
+        outs = []
+        for ch in _chunks(_fix_caps(text), 700):
+            if not any(c.isalpha() for c in ch):
+                outs.append(ch)
+                continue
+            outs.append(_online_chunk(ch, src, dst))
+        out = _dedupe(" ".join(o.strip() for o in outs if o and o.strip()))
+    except Exception as e:
+        _online_fail_until = time.time() + 30
+        log(f"Онлайн-перевод недоступен ({type(e).__name__}: {e}); 30 секунд работает офлайн-перевод.")
+        return None
+    if out:
+        if len(_online_cache) > 400:
+            _online_cache.clear()
+        _online_cache[ckey] = out
+    return out or None
+
+
 def translate(text, src, dst):
     """Перевод. Возвращает None, если перевод недоступен. Если языки совпадают, текст не меняется."""
     if src == dst:
         return text
+    online = _translate_online(text, src, dst)
+    if online:
+        return online
     key = (LANGS[src]["argos"], LANGS[dst]["argos"])
     with _lock:
         route = _routes.get(key)

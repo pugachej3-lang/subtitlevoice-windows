@@ -16,6 +16,31 @@ from config import APP_TITLE, VERSION, log
 
 class ExtrasMixin:
     # ------------------------------------------------------------------ вкладка «Язык и перевод»
+    def on_online(self):
+        for k, v in tr.ONLINE_PROVIDERS:
+            if v == self.online_var.get():
+                self.cfg["online_provider"] = k
+        self.cfg["online_key"] = self.online_key_var.get().strip()
+        tr.set_online(self.cfg["online_provider"], self.cfg["online_key"])
+        self.schedule_save()
+
+    def test_online(self):
+        self.on_online()
+        if self.cfg["online_provider"] == "offline":
+            messagebox.showinfo(APP_TITLE, "Выбран офлайн-перевод: проверять нечего.")
+            return
+        tgt = self.cfg["target_lang"] if self.cfg["target_lang"] != "en" else "ru"
+
+        def work():
+            try:
+                tr._online_fail_until = 0.0
+                out = tr._online_chunk("Hello, how are you?", "en", tgt)
+                msg = f"Онлайн-перевод работает: Hello, how are you? → {out}"
+            except Exception as ex:
+                msg = f"Онлайн-перевод не работает: {type(ex).__name__}: {ex}\nБудет использоваться офлайн-перевод."
+            self.ui_q.put(lambda: messagebox.showinfo(APP_TITLE, msg))
+        threading.Thread(target=work, daemon=True).start()
+
     def build_lang_tab(self, nb):
         f = ttk.Frame(nb)
         nb.add(f, text="Язык и перевод")
@@ -55,6 +80,27 @@ class ExtrasMixin:
                    extra=lambda _v: self.on_overlay_toggle())
 
         self.check(lf, "Подсвечивать жёлтым слова, которые озвучиваются", "overlay_highlight")
+
+        of = ttk.LabelFrame(f, text="Источник перевода")
+        of.pack(fill="x", padx=8, pady=4)
+        self.online_var = tk.StringVar(value=dict(tr.ONLINE_PROVIDERS).get(self.cfg["online_provider"], tr.ONLINE_PROVIDERS[0][1]))
+        oc = ttk.Combobox(of, state="readonly", width=56, textvariable=self.online_var, values=[v for _, v in tr.ONLINE_PROVIDERS])
+        oc.pack(anchor="w", padx=10, pady=(8, 4))
+        oc.bind("<<ComboboxSelected>>", lambda e_: self.on_online())
+        kr = ttk.Frame(of)
+        kr.pack(fill="x", padx=10, pady=2)
+        ttk.Label(kr, text="Ключ (DeepL / Google Cloud):", width=28).pack(side="left")
+        self.online_key_var = tk.StringVar(value=self.cfg["online_key"])
+        ke = ttk.Entry(kr, textvariable=self.online_key_var, width=40, show="•")
+        ke.pack(side="left")
+        ke.bind("<KeyRelease>", lambda e_: self.on_online())
+        ke.bind("<Control-KeyPress>", lambda ev: (ke.event_generate("<<Paste>>"), "break")[1] if ev.keycode == 86 else None)
+        ttk.Button(kr, text="Проверить", command=self.test_online).pack(side="left", padx=8)
+        ttk.Label(of, justify="left", wraplength=560,
+                  text="Онлайн-перевод заметно точнее офлайн-перевода (особенно с испанского). Текст субтитров отправляется "
+                       "на сервер выбранной службы. Без интернета, при ошибке ключа или лимите программа сама на 30 секунд "
+                       "переходит на офлайн-перевод. Ключ хранится только на вашем компьютере."
+                  ).pack(anchor="w", padx=10, pady=(2, 8))
 
         af = ttk.LabelFrame(f, text="Автоопределение: какие языки могут встречаться в игре")
         af.pack(fill="x", padx=8, pady=4)

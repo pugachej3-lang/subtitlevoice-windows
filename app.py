@@ -26,6 +26,7 @@ import translate as tr
 from extras_ui import ExtrasMixin
 from tray import Tray
 from areas_ui import AreasMixin, MODE_KEYS, MODES
+from profiles_ui import ProfilesMixin
 from indicator import CORNERS, Indicator
 import i18n
 import theme
@@ -40,7 +41,7 @@ ENGINE_TEXT = [
 TEST_PHRASE ="Проверка голоса. Так будут звучать субтитры в игре."
 
 
-class App(ExtrasMixin, AreasMixin):
+class App(ExtrasMixin, AreasMixin, ProfilesMixin):
     def __init__(self, cfg, minimized=False, autostart=False):
         self.cfg = cfg
         if not cfg["github_repo"]:
@@ -78,11 +79,13 @@ class App(ExtrasMixin, AreasMixin):
         self.ui_q = queue.Queue()       # действия из фоновых потоков, выполняются в главном потоке
 
         self._reset_fullscreen_regions()
+        tr.set_online(self.cfg["online_provider"], self.cfg["online_key"])
         self.init_areas()
         self.build_ui()
         self.refresh_voice_list()
         self.refresh_areas()
         self.update_ui_state()
+        self.init_profiles()
 
         self.tray = None
         self.show_evt = None
@@ -991,6 +994,7 @@ def selftest():
                 spoken.append((text, lang))
         r = capture.Reader.__new__(capture.Reader)
         r.speaker = _Sp()
+        r._unit_txt, r._unit_gen = {}, 0
         capture.translate_text = lambda t, a, b: "<" + t + ">"
         r._say_units("Hello big world. Bye", "<all>", "en", "ru", "word")
         assert spoken[:4] == [("Hello", "en"), ("<Hello>", "ru"), ("big", "en"), ("<big>", "ru")], spoken
@@ -1061,6 +1065,53 @@ def selftest():
     except Exception as e:
         ok = False
         lines.append(f"FAIL tray: {e!r}")
+    try:
+        sent = []
+        def fake(url, data=None, headers=None, timeout=7):
+            sent.append(url)
+            if "translate_a" in url:
+                return '[[["Привет, ","Hello, ",null,null,10],["мир","world",null,null,10]],null,"en"]'
+            if "deepl" in url:
+                return '{"translations":[{"text":"Привет"}]}'
+            raise OSError("no network")
+        old = tr._http
+        tr._http = fake
+        tr.set_online("google")
+        assert tr._translate_online("Hello, world", "en", "ru") == "Привет, мир"
+        tr.set_online("deepl", "k:fx")
+        assert tr._translate_online("Hello!", "en", "ru") == "Привет" and "api-free" in sent[-1]
+        tr.set_online("gcloud", "k")
+        assert tr._translate_online("Hello again", "en", "ru") is None and tr._online_fail_until > 0   # ошибка сети -> откат на офлайн
+        tr._http = old
+        tr.set_online("offline")
+        lines.append("OK online translate")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL online translate: {e!r}")
+    try:
+        from capture import text_quality
+        good = text_quality("Operador de plataformas elevadoras móvil, teórico-práctico", "es")
+        bad = text_quality("Pexum O3ByuKu 4na C UuTaTb OpuruHan Ha azbike", "es")
+        assert good > 0.72 > bad and good - bad > 0.2, (good, bad)
+        lines.append(f"OK text_quality {good:.2f}/{bad:.2f}")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL text_quality: {e!r}")
+    try:
+        from profiles_ui import ProfilesMixin
+        class _F(ProfilesMixin):
+            cfg = {"profiles": [{"proc": "chrome.exe", "title": "", "name": "any"},
+                                {"proc": "chrome.exe", "title": "YouTube", "name": "yt"}]}
+        f = _F()
+        assert f._match((1, "chrome.exe", "Video - YouTube - Chrome"))["name"] == "yt"
+        assert f._match((1, "chrome.exe", "Gmail"))["name"] == "any"
+        assert f._match((1, "game.exe", "x")) is None
+        from winfocus import foreground_info
+        foreground_info()
+        lines.append("OK profiles match")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL profiles: {e!r}")
     lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
     try:
         Path(sys.executable).with_name("selftest.txt").write_text("\n".join(lines), encoding="utf-8")
