@@ -101,13 +101,18 @@ def text_quality(text, lang):
     if not chars or not words:
         return 0.0
     letters = sum(1 for ch in chars if ch.isalpha()) / len(chars)
-    wordfrac = sum(1 for w in words if len(w) >= 2 and w.isalpha()) / len(words)
+    def good(w):
+        if len(w) < 2 or not w.isalpha():
+            return False
+        rest = w[1:]
+        return not (any(ch.isupper() for ch in rest) and any(ch.islower() for ch in rest))   # «UuTaTb» - мусор
+    wordfrac = sum(1 for w in words if good(w)) / len(words)
     script = script_ratio(text, lang)
     det = 0.5
     if len(text) >= 12:
         g, p = detect(text)
         det = p if g == lang else 0.2
-    return 0.35 * letters + 0.25 * wordfrac + 0.2 * script + 0.2 * det
+    return 0.2 * letters + 0.45 * wordfrac + 0.15 * script + 0.2 * det
 
 
 async def recognize(engine, img):

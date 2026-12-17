@@ -26,10 +26,60 @@ def _dir():
     return None
 
 
-def available(code):
+def user_data_dir():
+    from config import DATA_DIR
+    return Path(DATA_DIR) / "tessdata"
+
+
+def tessdata_for(code):
+    """Папка, где лежит языковой файл (встроенный или докачанный пользователем), или None."""
     d = _dir()
     lang = TESS.get(code)
-    return bool(d and lang and (d / "tessdata" / f"{lang}.traineddata").exists())
+    if not (d and lang):
+        return None
+    for folder in (d / "tessdata", user_data_dir()):
+        if (folder / f"{lang}.traineddata").exists():
+            return folder
+    return None
+
+
+def available(code):
+    return tessdata_for(code) is not None
+
+
+def download(code, progress=None):
+    """Докачивает языковой файл Tesseract (около 1-5 МБ) в папку программы. Возвращает (ok, сообщение)."""
+    import urllib.request
+    lang = TESS.get(code)
+    if not lang:
+        return False, "Для этого языка встроенного распознавания нет."
+    dest = user_data_dir()
+    dest.mkdir(parents=True, exist_ok=True)
+    url = f"https://github.com/tesseract-ocr/tessdata_fast/raw/main/{lang}.traineddata"
+    tmp = dest / f"{lang}.traineddata.part"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "SubtitleVoice"}), timeout=30) as r:
+            total = int(r.headers.get("Content-Length") or 0)
+            done = 0
+            with open(tmp, "wb") as f:
+                while True:
+                    chunk = r.read(65536)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    done += len(chunk)
+                    if progress and total:
+                        progress(min(99, done * 100 // total))
+        if tmp.stat().st_size < 100000:
+            raise RuntimeError("файл слишком маленький")
+        tmp.replace(dest / f"{lang}.traineddata")
+        return True, f"Распознавание «{lang}» скачано."
+    except Exception as e:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False, f"Не удалось скачать распознавание «{lang}»: {e}"
 
 
 class TessEngine:
@@ -37,6 +87,7 @@ class TessEngine:
         self.code = code
         self.dir = _dir()
         self.lang = TESS[code]
+        self.data = tessdata_for(code) or (self.dir / "tessdata")
 
     def recognize(self, img):
         """img: PIL-картинка (после подготовки). Возвращает (текст, рамка (x, y, w, h) или None)."""
@@ -46,7 +97,7 @@ class TessEngine:
             img.convert("L").save(path)
             psm = "3" if img.height > 900 else "6"
             cmd = [str(self.dir / "tesseract.exe"), path, "stdout", "-l", self.lang, "--tessdata-dir",
-                   str(self.dir / "tessdata"), "--psm", psm, "-c", "tessedit_create_tsv=1"]
+                   str(self.data), "--psm", psm, "-c", "tessedit_create_tsv=1"]
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             r = subprocess.run(cmd, capture_output=True, creationflags=flags, timeout=25)
             out = r.stdout.decode("utf-8", errors="replace")

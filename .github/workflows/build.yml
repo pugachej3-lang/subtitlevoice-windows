@@ -21,7 +21,7 @@ jobs:
           if (-not (Test-Path "$src\tesseract.exe")) { throw "tesseract.exe not found" }
           New-Item -ItemType Directory -Force -Path tesseract\tessdata | Out-Null
           Get-ChildItem $src -File | Where-Object { $_.Extension -in ".exe",".dll" } | Copy-Item -Destination tesseract
-          foreach ($l in "eng","spa","rus","ukr","deu","fra","ita","por","pol","nld","tur","ces","cat","ron","swe","fin","hun","bul","ell","hrv") {
+          foreach ($l in "eng","spa","rus","ukr") {
             Invoke-WebRequest -Uri "https://github.com/tesseract-ocr/tessdata_fast/raw/main/$l.traineddata" -OutFile "tesseract\tessdata\$l.traineddata"
           }
           Get-ChildItem tesseract\tessdata | Measure-Object Length -Sum

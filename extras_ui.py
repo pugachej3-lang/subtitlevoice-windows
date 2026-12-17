@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 import i18n
 import translate as tr
 import updater
+import tessocr
 from capture import ocr_available, ocr_kind, ocr_native
 from voices import download_piper_voice, get_voice, piper_available
 from config import APP_TITLE, VERSION, log
@@ -318,7 +319,8 @@ class ExtrasMixin:
 
         def work():
             try:
-                need_ocr = [c for c in sources if tr.LANGS[c]["cap"] and not ocr_native(c)]
+                need_tess = [c for c in sources if not ocr_native(c) and tessocr.TESS.get(c) and tessocr._dir()]
+                need_ocr = [c for c in sources if tr.LANGS[c]["cap"] and not ocr_native(c) and c not in need_tess]
                 need_pairs = [(c, tgt) for c in sources if not tr.same_language(c, tgt) and tr.pair_possible(c, tgt) and not tr.pair_ready(c, tgt)]
                 need_comp = bool(need_pairs) and not tr.component_installed()
                 voice_key = None
@@ -327,6 +329,15 @@ class ExtrasMixin:
                     if k and not piper_available(k):
                         voice_key = k
                 plan = []
+                if need_tess:
+                    def tess_dl(cb):
+                        msgs, ok_all = [], True
+                        for i, c_ in enumerate(need_tess):
+                            ok, msg = tessocr.download(c_, lambda p, i=i: cb((i * 100 + p) / len(need_tess)))
+                            ok_all &= ok
+                            msgs.append(msg)
+                        return ok_all, "\n".join(msgs)
+                    plan.append(("Встроенное распознавание текста (языковые файлы)", 10, False, tess_dl))
                 if need_ocr:
                     plan.append(("Распознавание текста Windows (подтвердите запрос администратора)", 10, True,
                                  lambda cb: tr.install_ocr(need_ocr)))
@@ -410,6 +421,48 @@ class ExtrasMixin:
         self.speaker.say(sample)
 
     # ------------------------------------------------------------------ вкладка «Обновления»
+    def make_report(self):
+        import json
+        import platform
+        import tempfile
+        import zipfile
+        from datetime import datetime
+        from config import DATA_DIR
+        try:
+            desk = os.path.join(os.path.expanduser("~"), "Desktop")
+            out = os.path.join(desk if os.path.isdir(desk) else os.path.expanduser("~"),
+                               f"SubtitleVoice_report_{datetime.now():%Y%m%d_%H%M%S}.zip")
+            cfgd = {k: v for k, v in dict(self.cfg).items() if k not in ("online_key",)}
+            if self.cfg["online_key"]:
+                cfgd["online_key"] = "(задан)"
+            info = [f"Версия: {VERSION}", f"Windows: {platform.platform()}", f"Python: {platform.python_version()}",
+                    f"Экран: {self.root.winfo_screenwidth()}x{self.root.winfo_screenheight()}",
+                    f"Язык озвучки: {self.cfg['target_lang']}, источник: {self.cfg['source_lang']}"]
+            for c in self.needed_sources()[0]:
+                info.append(f"OCR {c}: {ocr_kind(c)}")
+            tmp = tempfile.gettempdir()
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("info.txt", "\n".join(info))
+                z.writestr("config.json", json.dumps(cfgd, ensure_ascii=False, indent=1, default=str))
+                for p in (os.path.join(str(DATA_DIR), "log.txt"),):
+                    if os.path.exists(p):
+                        z.write(p, os.path.basename(p))
+                for name in os.listdir(tmp):
+                    if name.lower().startswith("subvoice_") and name.lower().endswith((".log", ".txt")):
+                        z.write(os.path.join(tmp, name), "temp_" + name)
+                f = os.path.join(str(DATA_DIR), "update_failed.txt")
+                if os.path.exists(f):
+                    z.write(f, "update_failed.txt")
+            log(f"Отчёт сохранён: {out}")
+            try:
+                import subprocess
+                subprocess.Popen(["explorer", "/select,", out])
+            except Exception:
+                pass
+            messagebox.showinfo(APP_TITLE, f"Отчёт сохранён на рабочем столе:\n{out}\n\nПришлите этот файл.")
+        except Exception as ex:
+            messagebox.showerror(APP_TITLE, f"Не удалось собрать отчёт: {ex}")
+
     def build_update_tab(self, nb):
         f = ttk.Frame(nb)
         nb.add(f, text="Обновления")
@@ -417,6 +470,15 @@ class ExtrasMixin:
         vf = ttk.LabelFrame(f, text="Версия")
         vf.pack(fill="x", padx=8, pady=8)
         ttk.Label(vf, text=f"Установлена версия: {VERSION}").pack(anchor="w", padx=10, pady=8)
+
+        rf = ttk.LabelFrame(f, text="Если что-то не работает")
+        rf.pack(fill="x", padx=8, pady=4)
+        ttk.Label(rf, justify="left", wraplength=540,
+                  text="Кнопка соберёт журналы и настройки (без ключей) в один архив на рабочем столе и покажет его в папке. "
+                       "Пришлите этот файл, и я найду причину."
+                  ).pack(anchor="w", padx=10, pady=(8, 4))
+        ttk.Button(rf, text="📤 Отправить отчёт (собрать архив)", style="Orange.TButton",
+                   command=self.make_report).pack(anchor="w", padx=10, pady=(0, 8))
 
         of = ttk.LabelFrame(f, text="Автообновление")
         of.pack(fill="x", padx=8, pady=4)

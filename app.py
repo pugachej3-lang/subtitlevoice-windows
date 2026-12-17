@@ -1112,6 +1112,16 @@ def selftest():
     except Exception as e:
         ok = False
         lines.append(f"FAIL profiles: {e!r}")
+    try:
+        import ocrtests, tessocr
+        assert str(tessocr.user_data_dir()).endswith("tessdata")
+        okr, mean = ocrtests.run(lines.append)
+        if not okr:
+            ok = False
+            lines.append(f"FAIL ocr regression: mean {mean:.2f}")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL ocr regression: {e!r}")
     lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
     try:
         Path(sys.executable).with_name("selftest.txt").write_text("\n".join(lines), encoding="utf-8")
