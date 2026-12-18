@@ -6,9 +6,9 @@ import queue
 import time
 from pathlib import Path
 
-VERSION = "1.17.1"
+VERSION = "1.17.2"
 APP_NAME = "SubtitleVoice"
-APP_TITLE = "Озвучка субтитров"
+APP_TITLE = "Subtitle Voice"
 
 DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / APP_NAME
 VOICES_DIR = DATA_DIR / "voices"

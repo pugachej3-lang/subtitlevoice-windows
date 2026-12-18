@@ -3,11 +3,11 @@
 ; Результат: installer\SubtitleVoice_Setup.exe
 
 [Setup]
-AppName=Озвучка субтитров
-AppVersion=1.17.1
+AppName=Subtitle Voice
+AppVersion=1.17.2
 AppId={{6F2C1A4E-5B7D-4E0A-9C31-A1B2C3D4E5F6}
 DefaultDirName={localappdata}\Programs\SubtitleVoice
-DefaultGroupName=Озвучка субтитров
+DefaultGroupName=Subtitle Voice
 PrivilegesRequired=lowest
 OutputDir=installer
 OutputBaseFilename=SubtitleVoice_Setup
@@ -37,11 +37,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: checkedonce
 Source: "dist\SubtitleVoice\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{group}\Озвучка субтитров"; Filename: "{app}\SubtitleVoice.exe"
-Name: "{autodesktop}\Озвучка субтитров"; Filename: "{app}\SubtitleVoice.exe"; Tasks: desktopicon
+Name: "{group}\Subtitle Voice"; Filename: "{app}\SubtitleVoice.exe"
+Name: "{autodesktop}\Subtitle Voice"; Filename: "{app}\SubtitleVoice.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\SubtitleVoice.exe"; Description: "{cm:LaunchProgram,Subtitle Voice}"; Flags: postinstall nowait skipifsilent
+
+[InstallDelete]
+Type: files; Name: "{autodesktop}\Озвучка субтитров.lnk"
+Type: filesandordirs; Name: "{autoprograms}\Озвучка субтитров"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{userappdata}\SubtitleVoice"
