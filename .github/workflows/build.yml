@@ -13,9 +13,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Argos translation check (real es->ru translation)
-        continue-on-error: true
-        run: python tools/argos_check.py
       - name: Prepare Tesseract OCR (bundled, offline text recognition)
         shell: pwsh
         run: |
@@ -31,6 +28,9 @@ jobs:
       - name: Build exe (PyInstaller)
         shell: cmd
         run: build_exe.bat
+      - name: Argos translation check (real es->ru translation)
+        continue-on-error: true
+        run: build_env\Scripts\python.exe tools\argos_check.py
       - name: Self-test of the built program (translation component)
         shell: pwsh
         run: |
