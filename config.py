@@ -6,7 +6,7 @@ import queue
 import time
 from pathlib import Path
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 APP_NAME = "SubtitleVoice"
 APP_TITLE = "Subtitle Voice"
 
@@ -50,6 +50,8 @@ DEFAULTS = {
     "auto_tune": True,                   # автоподбор масштаба/контраста распознавания для каждой области
     "profiles_on": True,                 # профили по программам включены
     "profiles": [],                      # [{"name","proc","title","area","mode","engine","voice"}]
+    "ui_style": "banner",                # стиль оформления: banner|ocean|forest|violet|sunset
+    "ui_dark": False,                    # тёмный режим
     "dedupe": True,                      # не повторять уже озвученные фразы
     "dedupe_memory": 300,                # сколько последних фраз помнить
     "github_repo": "pugachej3-lang/subtitlevoice-windows",                   # владелец/репозиторий на GitHub для обновлений

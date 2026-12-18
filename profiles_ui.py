@@ -4,6 +4,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
+import theme
 import voices
 from areas_ui import MODE_SHORT, MODE_TEXT
 from config import APP_TITLE, log
@@ -136,6 +137,7 @@ class ProfilesMixin:
         pf.pack(fill="x", padx=8, pady=4)
         self.check(pf, "Включить профили: при смене активного окна сами выбираются область, режим и голос", "profiles_on")
         self.prof_list = tk.Listbox(pf, height=4, exportselection=False, font=("Segoe UI", 10), activestyle="none")
+        theme.style_tk(self.prof_list)
         self.prof_list.pack(fill="x", padx=10, pady=(2, 4))
         row = ttk.Frame(pf)
         row.pack(fill="x", padx=10, pady=(0, 4))

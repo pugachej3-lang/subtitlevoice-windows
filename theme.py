@@ -1,10 +1,18 @@
-"""Яркое оформление окна: красочные кнопки и закладки."""
+"""Оформление окна: стили в оттенках баннера Subtitle Voice, тёмный режим, яркие кнопки и закладки."""
 from tkinter import ttk
 
-BG = "#d9ecfb"
-NAVY = "#14288c"
-GOLD = "#ffd600"
-RED_BAR = "#de0814"
+# Стили: head - цвет шапки, accent - заголовки/выбранная закладка, light - фон окна (светлая тема)
+STYLES = {
+    "banner": {"name": "Баннер (жёлтый и синий)", "head": "#fed405", "accent": "#1747b8", "light": "#fff7d1", "tab": "#ffe98a", "line": "#e0b800"},
+    "ocean":  {"name": "Океан (голубой)", "head": "#8fc7ff", "accent": "#1747b8", "light": "#e6f2fd", "tab": "#c4dcf5", "line": "#7aa7d6"},
+    "forest": {"name": "Лес (зелёный)", "head": "#8fe0b0", "accent": "#0f7a47", "light": "#e7f6ec", "tab": "#c3e8d1", "line": "#6fb98a"},
+    "violet": {"name": "Фиалка (фиолетовый)", "head": "#c9b0ff", "accent": "#5532a8", "light": "#f0eafc", "tab": "#ddd0f7", "line": "#a58ee0"},
+    "sunset": {"name": "Закат (оранжевый)", "head": "#ffb066", "accent": "#b34a00", "light": "#fff0e2", "tab": "#ffd9b5", "line": "#e09a55"},
+}
+DEFAULT_STYLE = "banner"
+
+P = {}                 # текущая палитра (заполняется в apply)
+BG = NAVY = GOLD = RED_BAR = ""
 
 COLORS = {
     "Green": ("#1fa463", "#3fc582", "#14774a"),
@@ -16,6 +24,19 @@ COLORS = {
 }
 
 
+def palette(style, dark):
+    s = STYLES.get(style, STYLES[DEFAULT_STYLE])
+    if not dark:
+        return {"bg": s["light"], "fg": "#14213d", "heading": s["accent"], "head": s["head"], "head_fg": "#0b2a6f",
+                "head_fg2": "#7a1a00", "head_hint": "#3a3a3a", "border": s["accent"], "tab": s["tab"], "tab_fg": "#2a3350",
+                "sel": s["accent"], "sel_fg": "#ffffff", "input": "#ffffff", "input_fg": "#111111", "line": s["line"],
+                "trough": s["tab"], "check_off": "#ffffff", "check_on": s["accent"], "select": "#cfe0ff"}
+    return {"bg": "#1b1f2e", "fg": "#eef1fa", "heading": s["head"], "head": "#12162a", "head_fg": "#ffe066",
+            "head_fg2": "#9fd0ff", "head_hint": "#c9cfe3", "border": s["head"], "tab": "#2b3150", "tab_fg": "#dfe5f7",
+            "sel": s["head"], "sel_fg": "#101010", "input": "#2a3047", "input_fg": "#f3f5fb", "line": "#444c70",
+            "trough": "#3a4266", "check_off": "#2a3047", "check_on": "#3d7bff", "select": "#3a4a86"}
+
+
 def _indicators(root, st):
     """Галочки: выключено - пустая белая клетка, включено - синяя клетка с белой галочкой (чтобы состояние было видно сразу)."""
     import tkinter as tk
@@ -23,7 +44,7 @@ def _indicators(root, st):
 
     def make(on):
         img = tk.PhotoImage(master=root, width=size, height=size)
-        border, fill = "#1a47b3", ("#2b6cff" if on else "#ffffff")
+        border, fill = P["heading"], (P["check_on"] if on else P["check_off"])
         img.put(border, to=(1, 1, size - 1, size - 1))
         img.put(fill, to=(3, 3, size - 3, size - 3))
         if on:       # белая галочка
@@ -43,36 +64,60 @@ def _indicators(root, st):
         pass
 
 
-def apply(root):
+def apply(root, style=DEFAULT_STYLE, dark=False):
+    global BG, NAVY, GOLD, RED_BAR
+    P.clear()
+    P.update(palette(style, dark))
+    BG, NAVY, GOLD, RED_BAR = P["bg"], P["heading"], P["head"], P["head"]
     st = ttk.Style(root)
     try:
         st.theme_use("clam")
     except Exception:
         pass
-    root.configure(bg=BG)
-    st.configure(".", background=BG, font=("Segoe UI", 10))
-    for w in ("TFrame", "TLabel", "TCheckbutton", "TRadiobutton", "TScale"):
-        st.configure(w, background=BG)
-    st.configure("TLabelframe", background=BG, bordercolor="#8fbfee", borderwidth=2, relief="groove")
-    st.configure("TLabelframe.Label", background=BG, foreground=NAVY, font=("Segoe UI", 11, "bold"))
-    st.configure("Horizontal.TScale", background=BG, troughcolor="#b6d3f0")
-    st.configure("TCheckbutton", font=("Segoe UI", 10, "bold"), foreground="#1b1f2a")
+    bg, fg = P["bg"], P["fg"]
+    root.configure(bg=bg)
+    st.configure(".", background=bg, foreground=fg, font=("Segoe UI", 10))
+    for w in ("TFrame", "TLabel", "TRadiobutton", "TScale"):
+        st.configure(w, background=bg, foreground=fg)
+    st.configure("TCheckbutton", background=bg, foreground=fg, font=("Segoe UI", 10, "bold"))
+    st.configure("TLabelframe", background=bg, bordercolor=P["line"], borderwidth=2, relief="groove")
+    st.configure("TLabelframe.Label", background=bg, foreground=P["heading"], font=("Segoe UI", 11, "bold"))
+    st.configure("Horizontal.TScale", background=bg, troughcolor=P["trough"])
+    st.configure("TEntry", fieldbackground=P["input"], foreground=P["input_fg"], insertcolor=P["input_fg"])
+    st.configure("TCombobox", fieldbackground=P["input"], background=P["tab"], foreground=P["input_fg"],
+                 arrowcolor=P["fg"], selectbackground=P["input"], selectforeground=P["input_fg"])
+    st.map("TCombobox", fieldbackground=[("readonly", P["input"])], foreground=[("readonly", P["input_fg"])],
+           selectbackground=[("readonly", P["input"])], selectforeground=[("readonly", P["input_fg"])])
+    root.option_add("*TCombobox*Listbox.background", P["input"])
+    root.option_add("*TCombobox*Listbox.foreground", P["input_fg"])
+    root.option_add("*TCombobox*Listbox.selectBackground", P["select"])
+    root.option_add("*TCombobox*Listbox.selectForeground", P["input_fg"])
+    st.configure("Vertical.TScrollbar", background=P["tab"], troughcolor=bg, bordercolor=P["line"], arrowcolor=P["fg"])
+    st.configure("Horizontal.TProgressbar", troughcolor=P["trough"], background=P["heading"] if not dark else P["head"])
     _indicators(root, st)
 
-    def button(name, base, light, dark):
-        st.configure(name, background=base, foreground="white", bordercolor=dark, focuscolor=base,
-                     lightcolor=light, darkcolor=dark, borderwidth=2, relief="raised",
+    def button(name, base, light, dark_):
+        st.configure(name, background=base, foreground="white", bordercolor=dark_, focuscolor=base,
+                     lightcolor=light, darkcolor=dark_, borderwidth=2, relief="raised",
                      font=("Segoe UI", 10, "bold italic"), padding=(10, 7))
-        st.map(name, background=[("disabled", "#aab4c2"), ("pressed", dark), ("active", light)],
+        st.map(name, background=[("disabled", "#aab4c2"), ("pressed", dark_), ("active", light)],
                foreground=[("disabled", "#eef2f7")])
 
     button("TButton", *COLORS["Blue"])
     for n, (b, l, d) in COLORS.items():
         button(f"{n}.TButton", b, l, d)
 
-    st.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(4, 6, 4, 0))
-    st.configure("TNotebook.Tab", background="#c4d6ee", foreground="#28375a", bordercolor="#96b4d7",
+    st.configure("TNotebook", background=bg, borderwidth=0, tabmargins=(4, 6, 4, 0))
+    st.configure("TNotebook.Tab", background=P["tab"], foreground=P["tab_fg"], bordercolor=P["line"],
                  padding=(10, 8), font=("Segoe UI", 10, "bold"))
-    st.map("TNotebook.Tab", background=[("selected", GOLD), ("active", "#e3eefb")],
-           foreground=[("selected", "black")], bordercolor=[("selected", "#ebaa00")],
+    st.map("TNotebook.Tab", background=[("selected", P["sel"]), ("active", P["select"])],
+           foreground=[("selected", P["sel_fg"])], bordercolor=[("selected", P["border"])],
            expand=[("selected", (0, 3, 0, 0))])
+
+
+def style_tk(widget):
+    """Раскрашивает обычные tk-виджеты (журнал, списки) в цвета текущего стиля."""
+    try:
+        widget.configure(bg=P["input"], fg=P["input_fg"], selectbackground=P["select"], selectforeground=P["input_fg"])
+    except Exception:
+        pass

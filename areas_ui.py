@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
+import theme
 import translate as tr
 from capture import select_region
 from config import APP_TITLE, log
@@ -141,6 +142,7 @@ class AreasMixin:
         lf = ttk.LabelFrame(f, text="Сохранённые области субтитров (выбор мышкой сразу применяется)")
         lf.pack(fill="x", padx=8, pady=8)
         self.area_list = tk.Listbox(lf, height=6, exportselection=False, font=("Segoe UI", 11), activestyle="none")
+        theme.style_tk(self.area_list)
         self.area_list.pack(fill="x", padx=10, pady=(8, 4))
         self.area_list.bind("<<ListboxSelect>>", self._on_area_list)
         row = ttk.Frame(lf)

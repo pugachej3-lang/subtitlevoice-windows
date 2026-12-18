@@ -3,6 +3,7 @@ Subtitle Voice — озвучка субтитров из игр и видео.
 F11 (можно сменить): первое нажатие - начать озвучку выделенной области,
 второе - пауза и меню со всеми настройками.
 """
+import copy
 import ctypes
 import os
 import queue
@@ -16,7 +17,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from config import APP_TITLE, DATA_DIR, LOG_PATH, LOG_Q, VOICES_DIR, Config, log
+from config import APP_TITLE, DATA_DIR, DEFAULTS, LOG_PATH, LOG_Q, VOICES_DIR, Config, log
 from tts_engines import Speaker
 import voices
 from voices import download_piper_voice, piper_available
@@ -47,7 +48,7 @@ class App(ExtrasMixin, AreasMixin, ProfilesMixin):
         if not cfg["github_repo"]:
             cfg["github_repo"] = updater.DEFAULT_REPO
         self.root = tk.Tk()
-        theme.apply(self.root)
+        theme.apply(self.root, cfg["ui_style"], cfg["ui_dark"])
         self.root.title(i18n.T(APP_TITLE))
         try:
             icon = Path(__file__).with_name("icon.ico")
@@ -157,20 +158,21 @@ class App(ExtrasMixin, AreasMixin, ProfilesMixin):
 
         top = ttk.Frame(body)
         top.pack(fill="x", padx=12, pady=(10, 4))
-        YEL, BLUE, INK = "#fed405", "#1747b8", "#0b2a6f"
+        Pl = theme.P
+        YEL, BLUE, INK = Pl["head"], Pl["border"], Pl["head_fg"]
         head = tk.Frame(top, bg=YEL, highlightbackground=BLUE, highlightthickness=3)
         head.pack(fill="x", pady=(0, 8))
         hrow = tk.Frame(head, bg=YEL)
         hrow.pack(fill="x")
         base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
         try:  # торговая марка в левом верхнем углу
-            self.logo_img = tk.PhotoImage(file=str(base / "logo.png"))
-            tk.Label(hrow, image=self.logo_img, bg="white", bd=0).pack(side="left", padx=10, pady=8)
+            self.logo_img = tk.PhotoImage(file=str(base / "logo.png")).zoom(2, 2).subsample(3, 3)     # чуть меньше
+            tk.Label(hrow, image=self.logo_img, bg="white", bd=0).pack(side="left", padx=8, pady=6)
         except Exception:
             pass
         try:  # баннер Subtitle Voice
             self.banner_img = tk.PhotoImage(file=str(base / "banner.png"))
-            tk.Label(hrow, image=self.banner_img, bg=YEL, bd=0).pack(side="left", expand=True, pady=4)
+            tk.Label(hrow, image=self.banner_img, bg=YEL, bd=0).pack(side="left", expand=True, fill="x", pady=2)
         except Exception:
             tk.Label(hrow, text="🎧 " + i18n.T(APP_TITLE), bg=YEL, fg=BLUE, font=("Georgia", 22, "bold italic")).pack(side="left", padx=10)
         info = tk.Frame(head, bg=YEL)
@@ -178,7 +180,7 @@ class App(ExtrasMixin, AreasMixin, ProfilesMixin):
         self.status_var = tk.StringVar()
         tk.Label(info, textvariable=self.status_var, bg=YEL, fg=INK, font=("Segoe UI", 12, "bold")).pack(anchor="w")
         self.trans_var = tk.StringVar()
-        tk.Label(info, textvariable=self.trans_var, bg=YEL, fg="#7a1a00", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        tk.Label(info, textvariable=self.trans_var, bg=YEL, fg=Pl["head_fg2"], font=("Segoe UI", 11, "bold")).pack(anchor="w")
         self.hdr_mode = ttk.Combobox(info, state="readonly", width=62, values=[t for _, t in MODES])
         self.hdr_mode.pack(anchor="w", pady=(2, 2))
         self.hdr_mode.bind("<<ComboboxSelected>>", lambda e: self.set_mode(MODE_KEYS[self.hdr_mode.current()]))
@@ -186,7 +188,7 @@ class App(ExtrasMixin, AreasMixin, ProfilesMixin):
         self.hdr_area.pack(anchor="w", pady=(0, 4))
         self.hdr_area.bind("<<ComboboxSelected>>", lambda e: self.select_area(self.hdr_area.current()))
         self.hint_var = tk.StringVar()
-        tk.Label(info, textvariable=self.hint_var, bg=YEL, fg="#3a3a3a", wraplength=700, justify="left").pack(anchor="w")
+        tk.Label(info, textvariable=self.hint_var, bg=YEL, fg=Pl["head_hint"], wraplength=700, justify="left").pack(anchor="w")
         row = ttk.Frame(top)
         row.pack(fill="x")
         self.start_btn = ttk.Button(row, command=self.toggle, style="Green.TButton")
@@ -203,6 +205,7 @@ class App(ExtrasMixin, AreasMixin, ProfilesMixin):
         self.log_text = tk.Text(lf, height=6, wrap="word", state="disabled", font=("Consolas", 9))
         sb = ttk.Scrollbar(lf, command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=sb.set)
+        theme.style_tk(self.log_text)
         self.log_text.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
 
@@ -301,9 +304,65 @@ class App(ExtrasMixin, AreasMixin, ProfilesMixin):
                   justify="left").pack(anchor="w", padx=12, pady=4)
         ttk.Button(f, text="Проверить распознавание", command=self.test_ocr).pack(anchor="w", padx=8, pady=8)
 
+    def build_look_frame(self, f):
+        lf = ttk.LabelFrame(f, text="Оформление")
+        lf.pack(fill="x", padx=8, pady=8)
+        row = ttk.Frame(lf)
+        row.pack(fill="x", padx=10, pady=(8, 2))
+        ttk.Label(row, text="Стиль:").pack(side="left")
+        names = [v["name"] for v in theme.STYLES.values()]
+        self.style_combo = ttk.Combobox(row, state="readonly", width=32, values=names)
+        self.style_combo.current(list(theme.STYLES).index(self.cfg["ui_style"]) if self.cfg["ui_style"] in theme.STYLES else 0)
+        self.style_combo.pack(side="left", padx=8)
+        self.dark_var = tk.BooleanVar(value=bool(self.cfg["ui_dark"]))
+        ttk.Checkbutton(lf, text="Тёмный режим", variable=self.dark_var).pack(anchor="w", padx=10, pady=4)
+        row2 = ttk.Frame(lf)
+        row2.pack(fill="x", padx=10, pady=(2, 4))
+        ttk.Button(row2, text="✔ Применить оформление", style="Green.TButton", command=self.apply_look).pack(side="left", padx=(0, 6))
+        ttk.Button(row2, text="↺ Оформление по умолчанию", style="Orange.TButton", command=self.reset_look).pack(side="left")
+        ttk.Label(lf, justify="left", wraplength=540,
+                  text="Для применения программа перезапустится (настройки сохраняются)."
+                  ).pack(anchor="w", padx=10, pady=(2, 4))
+        ttk.Button(lf, text="⚠ Сбросить ВСЕ настройки по умолчанию", style="Red.TButton",
+                   command=self.reset_all).pack(anchor="w", padx=10, pady=(4, 10))
+
+    def _restart_visible(self):
+        self.reader.active.clear()
+        self.speaker.stop()
+        self.cfg.save()
+        updater.restart_app([])
+        self.root.after(300, self.quit)
+
+    def apply_look(self):
+        self.cfg["ui_style"] = list(theme.STYLES)[self.style_combo.current()]
+        self.cfg["ui_dark"] = bool(self.dark_var.get())
+        self._restart_visible()
+
+    def reset_look(self):
+        self.cfg["ui_style"], self.cfg["ui_dark"] = "banner", False
+        self._restart_visible()
+
+    def reset_all(self):
+        if not messagebox.askyesno(APP_TITLE, "Сбросить ВСЕ настройки (языки, голоса, области, профили, оформление) "
+                                   "к значениям по умолчанию?\nКопия текущих настроек сохранится в config.backup.json."):
+            return
+        try:
+            import shutil
+            shutil.copy(str(DATA_DIR / "config.json"), str(DATA_DIR / "config.backup.json"))
+        except Exception:
+            pass
+        keep = {"github_repo": self.cfg["github_repo"]}
+        for k, v in DEFAULTS.items():
+            self.cfg[k] = copy.deepcopy(v)
+        self.cfg.update(keep)
+        for k in ("translate_reset_done",):
+            self.cfg[k] = True
+        self._restart_visible()
+
     def build_app_tab(self, nb):
         f = ttk.Frame(nb)
         nb.add(f, text="Программа")
+        self.build_look_frame(f)
         hf = ttk.LabelFrame(f, text="Горячая клавиша")
         hf.pack(fill="x", padx=8, pady=8)
         row = ttk.Frame(hf)
@@ -1128,6 +1187,19 @@ def selftest():
     except Exception as e:
         ok = False
         lines.append(f"FAIL ocr regression: {e!r}")
+    try:
+        import theme as _th
+        import tkinter as _tk
+        _r = _tk.Tk()
+        for sty in _th.STYLES:
+            for dk in (False, True):
+                _th.apply(_r, sty, dk)
+                assert _th.P["bg"] and _th.P["heading"]
+        _r.destroy()
+        lines.append("OK themes")
+    except Exception as e:
+        ok = False
+        lines.append(f"FAIL themes: {e!r}")
     lines.append("SELFTEST " + ("PASSED" if ok else "FAILED"))
     try:
         Path(sys.executable).with_name("selftest.txt").write_text("\n".join(lines), encoding="utf-8")
