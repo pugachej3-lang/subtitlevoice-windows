@@ -157,22 +157,28 @@ class App(ExtrasMixin, AreasMixin, ProfilesMixin):
 
         top = ttk.Frame(body)
         top.pack(fill="x", padx=12, pady=(10, 4))
-        head = tk.Frame(top, bg=theme.RED_BAR, highlightbackground=theme.GOLD, highlightthickness=3)
+        YEL, BLUE, INK = "#fed405", "#1747b8", "#0b2a6f"
+        head = tk.Frame(top, bg=YEL, highlightbackground=BLUE, highlightthickness=3)
         head.pack(fill="x", pady=(0, 8))
+        hrow = tk.Frame(head, bg=YEL)
+        hrow.pack(fill="x")
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
         try:  # торговая марка в левом верхнем углу
-            base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
             self.logo_img = tk.PhotoImage(file=str(base / "logo.png"))
-            tk.Label(head, image=self.logo_img, bg="white", bd=0).pack(side="left", padx=10, pady=8)
+            tk.Label(hrow, image=self.logo_img, bg="white", bd=0).pack(side="left", padx=10, pady=8)
         except Exception:
             pass
-        info = tk.Frame(head, bg=theme.RED_BAR)
-        info.pack(side="left", fill="x", expand=True, padx=(0, 10))
-        tk.Label(info, text="🎧 " + i18n.T(APP_TITLE), bg=theme.RED_BAR, fg=theme.GOLD,
-                 font=("Georgia", 20, "bold italic")).pack(anchor="w")
+        try:  # баннер Subtitle Voice
+            self.banner_img = tk.PhotoImage(file=str(base / "banner.png"))
+            tk.Label(hrow, image=self.banner_img, bg=YEL, bd=0).pack(side="left", expand=True, pady=4)
+        except Exception:
+            tk.Label(hrow, text="🎧 " + i18n.T(APP_TITLE), bg=YEL, fg=BLUE, font=("Georgia", 22, "bold italic")).pack(side="left", padx=10)
+        info = tk.Frame(head, bg=YEL)
+        info.pack(fill="x", padx=12, pady=(0, 8))
         self.status_var = tk.StringVar()
-        tk.Label(info, textvariable=self.status_var, bg=theme.RED_BAR, fg="white", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        tk.Label(info, textvariable=self.status_var, bg=YEL, fg=INK, font=("Segoe UI", 12, "bold")).pack(anchor="w")
         self.trans_var = tk.StringVar()
-        tk.Label(info, textvariable=self.trans_var, bg=theme.RED_BAR, fg=theme.GOLD, font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        tk.Label(info, textvariable=self.trans_var, bg=YEL, fg="#7a1a00", font=("Segoe UI", 11, "bold")).pack(anchor="w")
         self.hdr_mode = ttk.Combobox(info, state="readonly", width=62, values=[t for _, t in MODES])
         self.hdr_mode.pack(anchor="w", pady=(2, 2))
         self.hdr_mode.bind("<<ComboboxSelected>>", lambda e: self.set_mode(MODE_KEYS[self.hdr_mode.current()]))
@@ -180,7 +186,7 @@ class App(ExtrasMixin, AreasMixin, ProfilesMixin):
         self.hdr_area.pack(anchor="w", pady=(0, 4))
         self.hdr_area.bind("<<ComboboxSelected>>", lambda e: self.select_area(self.hdr_area.current()))
         self.hint_var = tk.StringVar()
-        tk.Label(info, textvariable=self.hint_var, bg=theme.RED_BAR, fg="#ffe9e9", wraplength=500, justify="left").pack(anchor="w")
+        tk.Label(info, textvariable=self.hint_var, bg=YEL, fg="#3a3a3a", wraplength=700, justify="left").pack(anchor="w")
         row = ttk.Frame(top)
         row.pack(fill="x")
         self.start_btn = ttk.Button(row, command=self.toggle, style="Green.TButton")
