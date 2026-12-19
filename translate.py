@@ -403,6 +403,29 @@ def _translate_online(text, src, dst):
     return out or None
 
 
+_torch_done = False
+
+
+def patch_torch():
+    """torch>=2.6 по умолчанию грузит файлы с weights_only=True, и модели stanza (деление на предложения
+    в Argos) падают с UnpicklingError. Файлы наши, из пакетов Argos, поэтому разрешаем обычную загрузку."""
+    global _torch_done
+    if _torch_done:
+        return
+    _torch_done = True
+    try:
+        import torch
+        orig = torch.load
+
+        def load(*a, **k):
+            k["weights_only"] = False
+            return orig(*a, **k)
+        torch.load = load
+        log("torch.load: weights_only отключён для моделей перевода")
+    except Exception as e:
+        log(f"torch patch: {e}")
+
+
 def translate(text, src, dst):
     """Перевод. Возвращает None, если перевод недоступен. Если языки совпадают, текст не меняется."""
     if src == dst:
@@ -410,6 +433,7 @@ def translate(text, src, dst):
     online = _translate_online(text, src, dst)
     if online:
         return online
+    patch_torch()
     key = (LANGS[src]["argos"], LANGS[dst]["argos"])
     with _lock:
         route = _routes.get(key)

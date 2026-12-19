@@ -2,6 +2,9 @@
 import sys
 import traceback
 
+sys.path.insert(0, ".")
+import translate as _tr
+_tr.patch_torch()
 import argostranslate.package as p
 import argostranslate.settings as s
 import argostranslate.translate as t
@@ -37,4 +40,6 @@ for m in modes or [None]:
         res[getattr(m, "name", "default")] = None
         print("FAIL", getattr(m, "name", "default"), type(e).__name__, str(e)[:200].replace("\n", " "))
 print("RESULT", res)
-sys.exit(0)
+ok = any(v for v in res.values())
+print("ANY_OK", ok)
+sys.exit(0 if ok else 1)
