@@ -1,4 +1,6 @@
 """CI: реальный перевод es->ru через Argos с разными способами деления на предложения (диагностика и регрессия)."""
+import sys as _s
+_s.stdout.reconfigure(encoding="utf-8", errors="replace")
 import sys
 import traceback
 
